@@ -5,7 +5,10 @@
 Planted signals
 - Test 1 (new email template): variant B converts ~20% better on email rows.
 - Test 2 (push send time): variant B gets MORE OPENS but the same conversion (opens never decide).
-- From day 8 a growing group shops in the app between 20:00 and 23:00; matching feedback grows too.
+- From day 8 a growing group of PRIVATE customers shops in the app between 20:00 and 23:00;
+  matching feedback grows too.
+- About 10% of customers are business accounts; each business has 1 to 5 users, and users of the
+  same business often share one card_id (shared company card). No fraud is planted or detected.
 
 Run: .venv/bin/python -m uplift.generate_data   -> data/raw/crm_export.csv
 """
@@ -145,10 +148,39 @@ def _customers(rng: np.random.Generator) -> pd.DataFrame:
     })
 
 
-def _adoption_day(rng: np.random.Generator, n: int) -> np.ndarray:
-    """Day each customer adopts evening app shopping (0 = never)."""
+BUSINESS_SHARE = 0.10
+P_BUSINESS_SHARED_CARD = 0.7
+
+
+def _assign_business(cust: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    """Separate RNG so the planted test and behaviour signals do not move."""
+    n = len(cust)
+    chosen = rng.permutation(n)[: int(n * BUSINESS_SHARE)]
+    account_type = np.array(["private"] * n, dtype=object)
+    biz_id = np.array([None] * n, dtype=object)
+    cards = cust["card_id"].to_numpy().copy()
+    i, b = 0, 1
+    while i < len(chosen):
+        size = int(rng.integers(1, 6))
+        members = chosen[i:i + size]
+        account_type[members] = "business"
+        biz_id[members] = f"BIZ-{b:05d}"
+        if len(members) > 1 and rng.random() < P_BUSINESS_SHARED_CARD:
+            cards[members] = cards[members[0]]      # one company card shared by all users
+        i += size
+        b += 1
+    out = cust.copy()
+    out["account_type"] = account_type
+    out["business_account_id"] = biz_id
+    out["card_id"] = cards
+    return out
+
+
+def _adoption_day(rng: np.random.Generator, n: int, eligible: np.ndarray) -> np.ndarray:
+    """Day each eligible (private) customer adopts evening app shopping (0 = never)."""
     adopt = np.zeros(n, dtype=int)
     order = rng.permutation(n)
+    order = order[eligible[order]]
     prev = 0
     for day, cum in sorted(ADOPTION.items()):
         adopt[order[prev:cum]] = day
@@ -189,9 +221,9 @@ def _feedback(rng: np.random.Generator, cust: pd.DataFrame, adopt: np.ndarray):
 
 def generate(seed: int = config.SEED) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
-    cust = _customers(rng)
+    cust = _assign_business(_customers(rng), np.random.default_rng(seed + 1))
     n, days = len(cust), config.N_DAYS
-    adopt = _adoption_day(rng, n)
+    adopt = _adoption_day(rng, n, (cust["account_type"] == "private").to_numpy())
 
     ci = np.repeat(np.arange(n), days)
     day = np.tile(np.arange(1, days + 1), n)
@@ -239,6 +271,7 @@ def generate(seed: int = config.SEED) -> pd.DataFrame:
             df.at[idx, "feedback_label"] = label
 
     cols = ["customer_id", "email", "full_name", "street_address", "city", "country", "card_id",
+            "account_type", "business_account_id",
             "signup_date", "day", "channel", "opens", "clicks", "purchases", "revenue",
             "purchase_hour", "test_1_variant", "test_2_variant", "feedback_text", "feedback_label"]
     return df[cols]

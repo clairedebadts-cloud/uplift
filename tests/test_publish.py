@@ -70,6 +70,7 @@ def test_alert_payload_is_aggregate_only(df):
     themes = publish.build_theme_daily(feedback, labels)
     alerts = publish.build_alerts(df, themes)
     assert alerts and alerts[0]["behaviour"] == "app_evening_purchase"
+    assert alerts[0]["account_type"] == "private" and "private" in alerts[0]["alert_id"]
     assert find_pii(publish.explain_payload_alert(alerts[0])) == {}
 
 

@@ -24,7 +24,7 @@ def cleaned(raw):
 # ---- generator ------------------------------------------------------------------
 
 def test_generator_shape_and_determinism(raw):
-    assert raw.shape == (5000 * 14, 19)
+    assert raw.shape == (5000 * 14, 21)
     assert raw["customer_id"].nunique() == 5000
     assert 280 <= raw["feedback_text"].notna().sum() <= 320
     assert set(raw["feedback_label"].dropna()) == set(config.FEEDBACK_LABELS)
@@ -143,6 +143,8 @@ def test_minimise_keeps_only_analysis_columns(cleaned):
     ("card 4000 1234 5678 9012", "card"),
     ({"segment": ["tok_3f2a9c0d1e2b4a5c"]}, "customer_token"),
     ({"cards": ["ctok_cfcd3443f7303e17"]}, "card_token"),
+    ({"biz": "btok_0123456789abcdef"}, "business_token"),
+    ("account BIZ-00012 converted", "business_id"),
     ("user CUST-000123 converted", "customer_id"),
 ])
 def test_gate_blocks_and_logs(payload, kind, tmp_path, monkeypatch):
@@ -179,3 +181,41 @@ def test_gate_passes_clean_aggregates(tmp_path, monkeypatch):
                "feedback": "<feedback>Delivery was late again. Contact me at [EMAIL].</feedback>"}
     privacy_gate(payload, purpose="test")
     assert not (tmp_path / "privacy_gate.jsonl").exists()
+
+
+# ---- business accounts and shared cards -------------------------------------------
+
+def test_business_accounts_generated(raw):
+    c = raw.drop_duplicates("customer_id")
+    share = (c["account_type"] == "business").mean()
+    assert 0.08 <= share <= 0.12
+    assert set(c["account_type"]) == {"private", "business"}
+    sizes = c[c["account_type"] == "business"].groupby("business_account_id").size()
+    assert sizes.between(1, 5).all()
+    assert c.loc[c["account_type"] == "private", "business_account_id"].isna().all()
+
+
+def test_shared_card_gives_one_token_per_business(raw, cleaned):
+    df, report = cleaned
+    c = raw.drop_duplicates("customer_id").set_index("customer_id")
+    multi = c[c["account_type"] == "business"].groupby("business_account_id").filter(lambda g: len(g) > 1)
+    shared = multi.groupby("business_account_id")["card_id"].nunique()
+    assert (shared == 1).sum() >= 10                         # many businesses share one card
+    biz = shared[shared == 1].index[0]
+    users = multi[multi["business_account_id"] == biz].index
+    idx = raw.index[raw["customer_id"].isin(users)]
+    assert df.loc[idx, "card_token"].nunique() == 1          # shared card stays detectable
+    assert df.loc[idx, "customer_token"].nunique() == len(users)
+    assert df.loc[idx, "business_token"].nunique() == 1
+    assert df.loc[idx, "business_token"].iloc[0].startswith("btok_")
+    assert report["business_account_id"] == raw["business_account_id"].notna().sum()
+
+
+def test_business_id_tokenised_and_account_type_readable(cleaned):
+    df, _ = cleaned
+    m = minimise(df)
+    assert "business_account_id" not in m.columns
+    assert set(m["account_type"]) == {"private", "business"}
+    biz = m.loc[m["account_type"] == "business", "business_token"]
+    assert biz.str.match(r"^btok_[0-9a-f]{16}$").all()
+    assert m.loc[m["account_type"] == "private", "business_token"].isna().all()

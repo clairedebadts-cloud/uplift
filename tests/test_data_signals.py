@@ -34,7 +34,15 @@ def test_test2_dead_end_despite_more_opens(df):
     assert opens["B"] > opens["A"] * 1.15   # opens look better, conversion does not move
 
 
-def test_evening_app_alert(df):
-    alerts = stats.first_alerts(stats.detect_behaviours(df))
+def test_evening_app_alert_concerns_private_accounts(df):
+    alerts = stats.first_alerts(stats.detect_by_segment(df))
     assert list(alerts["behaviour"]) == ["app_evening_purchase"]
+    assert list(alerts["account_type"]) == ["private"]
     assert 11 <= int(alerts["day"].iloc[0]) <= 13
+
+
+def test_breakdown_does_not_decide(df):
+    t = config.TESTS["test_1"]
+    rows = stats.test_breakdown(df, t["variant_col"], t["channel"], 7, 8625)
+    assert {r["account_type"] for r in rows} == {"private", "business"}
+    assert not any(r["decides"] for r in rows)

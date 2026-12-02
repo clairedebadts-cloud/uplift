@@ -99,6 +99,18 @@ def build_tests(df: pd.DataFrame) -> tuple[list[dict], list[dict]]:
     return tests, daily_rows
 
 
+def build_breakdowns(df: pd.DataFrame, tests: list[dict], daily: list[dict]) -> list[dict]:
+    """Private vs business view at each test's last published day. Descriptive only."""
+    rows = []
+    for t in tests:
+        cfg = config.TESTS[t["test_id"]]
+        last = max(v["day"] for v in daily if v["test_id"] == t["test_id"])
+        for b in stats.test_breakdown(df, cfg["variant_col"], cfg["channel"], last, t["required_n_per_variant"]):
+            rows.append({"test_id": t["test_id"], **r4(b),
+                         "note": "Breakdown only. The overall verdict decides."})
+    return rows
+
+
 def classify_all(feedback: pd.DataFrame, use_models: bool) -> pd.Series:
     """DeepSeek labels for scrubbed feedback, cached locally by text hash."""
     config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -138,11 +150,12 @@ BEHAVIOUR_THEME = {"app_evening_purchase": "app_evening_shopping"}
 
 
 def build_alerts(df: pd.DataFrame, theme_rows: list[dict]) -> list[dict]:
-    first = stats.first_alerts(stats.detect_behaviours(df))
+    first = stats.first_alerts(stats.detect_by_segment(df))
     alerts = []
     for row in first.to_dict("records"):
-        a = {"alert_id": f"{row['behaviour']}-day{row['day']}", "day_triggered": int(row["day"]),
-             "behaviour": row["behaviour"], "users_affected": int(row["users_affected"]),
+        a = {"alert_id": f"{row['behaviour']}-{row['account_type']}-day{row['day']}",
+             "day_triggered": int(row["day"]), "behaviour": row["behaviour"],
+             "account_type": row["account_type"], "users_affected": int(row["users_affected"]),
              "baseline_share": round(row["baseline_share"], 4), "recent_share": round(row["recent_share"], 4),
              "p_value": float(f"{row['p_value']:.3g}"), "min_users_needed": int(row["min_users_needed"]),
              "group_conversion": round(row["group_conversion"], 4)}
@@ -192,8 +205,9 @@ def sample_preview(raw: pd.DataFrame, cleaned: pd.DataFrame) -> list[dict]:
     idx = list(raw.index[fb.str.contains("@")][:2]) + list(raw.index[fb.str.contains(r"\+\d")][:2]) + \
         list(raw.index[raw["feedback_text"].isna()][:1])
     raw_cols = ["customer_id", "email", "full_name", "street_address", "city", "country", "card_id",
+                "account_type", "business_account_id",
                 "day", "channel", "purchases", "feedback_text"]
-    clean_cols = ["customer_token", "card_token", "city", "country", "day", "channel", "purchases", "feedback_text"]
+    clean_cols = ["customer_token", "card_token", "account_type", "business_token", "city", "country", "day", "channel", "purchases", "feedback_text"]
     rows = []
     for n, i in enumerate(idx, start=1):
         r = {k: (None if pd.isna(raw.at[i, k]) else raw.at[i, k]) for k in raw_cols}
@@ -220,6 +234,7 @@ def run(use_models: bool = True) -> dict:
     df = minimise(cleaned)
 
     tests, daily = build_tests(df)
+    breakdowns = build_breakdowns(df, tests, daily)
     feedback = df.loc[df["feedback_text"].notna(), ["day", "feedback_text"]]
     labels = classify_all(feedback, use_models)
     themes = build_theme_daily(feedback, labels)
@@ -255,7 +270,8 @@ def run(use_models: bool = True) -> dict:
                            for k, n in report.items()],
         "sample_preview": sample_preview(raw, cleaned),
         "theme_daily": themes,
-        "alerts": [{k: a.get(k) for k in ["alert_id", "day_triggered", "behaviour", "users_affected",
+        "test_breakdown": breakdowns,
+        "alerts": [{k: a.get(k) for k in ["alert_id", "day_triggered", "behaviour", "account_type", "users_affected",
                                           "baseline_share", "recent_share", "p_value",
                                           "min_users_needed", "proposal"]} for a in kept],
     }
@@ -267,10 +283,12 @@ def run(use_models: bool = True) -> dict:
     for table, data in rows.items():
         assert_no_em_dash(data, table)
     conflict = {"tests": "test_id", "test_daily": "test_id,day", "privacy_report": "field",
-                "sample_preview": "row_no", "theme_daily": "day,theme", "alerts": "alert_id"}
+                "sample_preview": "row_no", "theme_daily": "day,theme", "alerts": "alert_id",
+                "test_breakdown": "test_id,account_type"}
     if control.paused(client):  # re-check right before writing
         return {"skipped": "paused"}
-    for table in ["tests", "test_daily", "privacy_report", "sample_preview", "theme_daily", "alerts"]:
+    for table in ["tests", "test_daily", "test_breakdown", "privacy_report", "sample_preview",
+                  "theme_daily", "alerts"]:
         if rows[table]:
             client.table(table).upsert(rows[table], on_conflict=conflict[table]).execute()
     summary = {t: len(r) for t, r in rows.items()}

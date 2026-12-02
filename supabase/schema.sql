@@ -30,6 +30,23 @@ create table if not exists public.test_daily (
   primary key (test_id, day)
 );
 
+-- Private vs business view of each test. Descriptive only: the overall verdict decides.
+create table if not exists public.test_breakdown (
+  test_id         text not null references public.tests(test_id) on delete cascade,
+  account_type    text not null check (account_type in ('private', 'business')),
+  day             integer,
+  users_a         integer,
+  conv_a          integer,
+  users_b         integer,
+  conv_b          integer,
+  uplift_pct      double precision,
+  p_value         double precision,
+  segment_verdict text,
+  decides         boolean not null default false check (not decides),
+  note            text,
+  primary key (test_id, account_type)
+);
+
 create table if not exists public.privacy_report (
   field         text primary key,
   removed_count integer not null,
@@ -55,6 +72,7 @@ create table if not exists public.alerts (
   alert_id         text primary key,
   day_triggered    integer,
   behaviour        text not null,
+  account_type     text check (account_type in ('private', 'business')),
   users_affected   integer,
   baseline_share   double precision,
   recent_share     double precision,
@@ -89,6 +107,7 @@ create table if not exists public.judge_results (
 -- Columns added after the first run (idempotent)
 alter table public.test_daily add column if not exists winner text check (winner in ('A', 'B'));
 alter table public.privacy_report add column if not exists action text;
+alter table public.alerts add column if not exists account_type text check (account_type in ('private', 'business'));
 alter table public.eval_results add column if not exists first_detection_day integer;
 alter table public.eval_results add column if not exists monthly_cost_usd_50k double precision;
 
@@ -96,7 +115,7 @@ alter table public.eval_results add column if not exists monthly_cost_usd_50k do
 do $$
 declare t text;
 begin
-  foreach t in array array['tests','test_daily','privacy_report','sample_preview',
+  foreach t in array array['tests','test_daily','test_breakdown','privacy_report','sample_preview',
                            'theme_daily','alerts','eval_results','judge_results']
   loop
     execute format('alter table public.%I enable row level security', t);

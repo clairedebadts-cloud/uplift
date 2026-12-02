@@ -22,6 +22,7 @@ generate_data.py  ->  data/raw/crm_export.csv   (local only, gitignored, never c
 privacy.clean()      rules only, no AI
         |   card_id ............ keyed HMAC-SHA256 card token (ctok_), raw number dropped
         |   customer_id ........ keyed HMAC-SHA256 token (tok_)
+        |   business_account_id  keyed HMAC-SHA256 token (btok_); account_type stays readable
         |   email, full_name ... keyed HMAC-SHA256 tokens, then dropped by minimise()
         |   street_address ..... reduced to city
         |   feedback_text ...... emails, phone numbers, card numbers, IBANs replaced by placeholders
@@ -50,7 +51,11 @@ publish.py  ->  Supabase (EU, Frankfurt): aggregates only
   across customers and payment-method changes stay detectable.
 - Raw card numbers never leave the local pipeline. The only card data in Supabase is the masked
   form (for example `4970 •••• •••• 0012`) in the 5 labelled synthetic preview rows.
-- Card tokens (`ctok_...`) and customer tokens (`tok_...`) are blocked by the privacy gate before
+- Business accounts (about 10% of customers, 1 to 5 users each) often share one company card. The
+  shared card gives one card token for all users of that business, so this stays visible in the
+  data. Uplift does not build fraud detection.
+- Card tokens (`ctok_...`), business tokens (`btok_...`), customer tokens (`tok_...`) and raw
+  business IDs are blocked by the privacy gate before
   any model call, like raw card numbers.
 - **In production, Uplift ingests the payment provider's card fingerprint, never card numbers
   (PCI DSS).** The synthetic export contains card numbers only to show that they are handled safely.

@@ -219,7 +219,7 @@ def behaviour_flags(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(flags, index=df.index)
 
 
-def detect_behaviours(df: pd.DataFrame, eval_days: range | None = None) -> pd.DataFrame:
+def detect_behaviours(df: pd.DataFrame, eval_days: range | None = None, n_segments: int = 1) -> pd.DataFrame:
     """For each behaviour and evaluation day d, compare days 1-7 with days d-2..d.
 
     Bonferroni over the behaviours controls false alarms across behaviours on a given day; repeated
@@ -232,7 +232,7 @@ def detect_behaviours(df: pd.DataFrame, eval_days: range | None = None) -> pd.Da
         eval_days = range(config.BASELINE_DAYS[1] + config.RECENT_DAYS, n_days + 1)
     if min(eval_days, default=n_days) - config.RECENT_DAYS + 1 <= config.BASELINE_DAYS[1]:
         raise ValueError("recent window must not overlap the baseline days")
-    alpha = config.ALPHA / flags.shape[1]
+    alpha = config.ALPHA / (flags.shape[1] * n_segments)
     b0, b1 = config.BASELINE_DAYS
     day = df["day"]
     users_per_day = df.groupby("day")["customer_token"].nunique()
@@ -258,6 +258,39 @@ def detect_behaviours(df: pd.DataFrame, eval_days: range | None = None) -> pd.Da
 
 
 def first_alerts(results: pd.DataFrame) -> pd.DataFrame:
-    """First day each behaviour triggers an ALERT (one alert per behaviour)."""
+    """First day each behaviour (per account type, if present) triggers an ALERT."""
+    keys = ["account_type", "behaviour"] if "account_type" in results.columns else ["behaviour"]
     hits = results[results["alert"]].sort_values("day")
-    return hits.groupby("behaviour", as_index=False).first()
+    return hits.groupby(keys, as_index=False).first()
+
+
+ACCOUNT_TYPES = ["private", "business"]
+
+
+def detect_by_segment(df: pd.DataFrame, eval_days: range | None = None) -> pd.DataFrame:
+    """Emerging behaviour per account type. Bonferroni covers behaviours x segments.
+    Each alert therefore says which account type it concerns."""
+    parts = []
+    for seg in ACCOUNT_TYPES:
+        sub = df[df["account_type"] == seg]
+        if len(sub):
+            parts.append(detect_behaviours(sub, eval_days, n_segments=len(ACCOUNT_TYPES))
+                         .assign(account_type=seg))
+    return pd.concat(parts, ignore_index=True)
+
+
+def test_breakdown(df: pd.DataFrame, variant_col: str, channel: str, day: int, required_n: int) -> list[dict]:
+    """Private vs business view of a test at a given day. Descriptive only: the overall verdict
+    decides; subgroup verdicts would inflate false winners and are labelled as not deciding."""
+    rows = []
+    for seg in ACCOUNT_TYPES:
+        d = daily_test_counts(df[df["account_type"] == seg], variant_col, channel)
+        d = d[d["day"] <= day]
+        if d.empty:
+            continue
+        tot = d[["users_a", "conv_a", "users_b", "conv_b"]].sum()
+        v = daily_verdict(day, int(tot.users_a), int(tot.conv_a), int(tot.users_b), int(tot.conv_b), required_n)
+        rows.append({"account_type": seg, "day": day, "users_a": v.users_a, "conv_a": v.conv_a,
+                     "users_b": v.users_b, "conv_b": v.conv_b, "uplift_pct": v.uplift_pct,
+                     "p_value": v.p_value, "segment_verdict": v.verdict, "decides": False})
+    return rows

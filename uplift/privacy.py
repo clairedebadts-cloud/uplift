@@ -40,6 +40,8 @@ CARD_RE = re.compile(r"(?<![\d.])(?:\d[ -]?){12,18}\d(?![\d.]\d)")
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b")
 TOKEN_RE = re.compile(r"(?<![a-z])tok_[0-9a-f]{8,}", re.I)
 CARD_TOKEN_RE = re.compile(r"ctok_[0-9a-f]{8,}", re.I)
+BUSINESS_TOKEN_RE = re.compile(r"btok_[0-9a-f]{8,}", re.I)
+BUSINESS_ID_RE = re.compile(r"\bBIZ[-_ ]?\d{3,}\b", re.I)
 CUSTOMER_ID_RE = re.compile(r"\bCUST[-_ ]?\d{4,}\b", re.I)
 
 
@@ -74,11 +76,13 @@ GATE_PATTERNS = {
     "phone": PHONE_RE,
     "customer_token": TOKEN_RE,
     "card_token": CARD_TOKEN_RE,
+    "business_token": BUSINESS_TOKEN_RE,
+    "business_id": BUSINESS_ID_RE,
     "customer_id": CUSTOMER_ID_RE,
 }
 
 ANALYSIS_COLUMNS = [
-    "customer_token", "card_token", "city", "country", "signup_date", "day", "channel", "opens", "clicks",
+    "customer_token", "card_token", "account_type", "business_token", "city", "country", "signup_date", "day", "channel", "opens", "clicks",
     "purchases", "revenue", "purchase_hour", "test_1_variant", "test_2_variant", "feedback_text",
     "feedback_label",  # ground truth: used by the eval only, never sent to a model
 ]
@@ -116,7 +120,7 @@ def mask_card(card_number: str) -> str:
 
 # What happened to each field (privacy_report.action)
 ACTIONS = {
-    "card_id": "tokenised", "customer_id": "tokenised", "email": "tokenised", "full_name": "tokenised",
+    "card_id": "tokenised", "business_account_id": "tokenised", "customer_id": "tokenised", "email": "tokenised", "full_name": "tokenised",
     "street_address": "reduced to city", "feedback_text.email": "scrubbed",
     "feedback_text.phone": "scrubbed", "feedback_text.card": "scrubbed", "feedback_text.iban": "scrubbed",
 }
@@ -153,6 +157,21 @@ def clean(raw: pd.DataFrame, salt: bytes | None = None) -> tuple[pd.DataFrame, d
 
     df["card_token"] = df["card_id"].map(ctok)
     df = df.drop(columns=["card_id"])
+
+    # 1b. business_account_id -> keyed token with the same HMAC; account_type stays readable
+    if "business_account_id" in df.columns:
+        report["business_account_id"] = int(df["business_account_id"].notna().sum())
+        biz_cache: dict[str, str] = {}
+
+        def btok(v: Any) -> Any:
+            if v is None or (isinstance(v, float) and pd.isna(v)):
+                return None
+            if v not in biz_cache:
+                biz_cache[v] = pseudonymise(v, salt, prefix="btok_")
+            return biz_cache[v]
+
+        df["business_token"] = df["business_account_id"].map(btok)
+        df = df.drop(columns=["business_account_id"])
 
     # 2. pseudonymise direct identifiers
     cache: dict[str, str] = {}
