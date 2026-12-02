@@ -142,3 +142,55 @@ create policy anon_update_paused on public.system_state for update to anon, auth
 revoke insert, update, delete, truncate on public.system_state from anon, authenticated;
 grant select on public.system_state to anon, authenticated;
 grant update (paused) on public.system_state to anon, authenticated;
+
+-- ---- Company context (read by Kimi with every explanation and proposal) --------
+create table if not exists public.company_context (
+  key   text primary key,
+  value text not null
+);
+
+-- ---- Decision memory: a human approves or rejects, with a reason ----------------
+-- Models read the last 20 decisions as context; no model ever writes or changes them.
+create table if not exists public.decision_log (
+  id         bigint generated always as identity primary key,
+  ref_type   text not null check (ref_type in ('alert', 'test')),
+  ref_id     text not null,
+  decision   text not null check (decision in ('approved', 'rejected')),
+  reason     text,
+  decided_at timestamptz not null default now()
+);
+
+alter table public.company_context enable row level security;
+alter table public.decision_log enable row level security;
+drop policy if exists anon_select on public.company_context;
+create policy anon_select on public.company_context for select to anon, authenticated using (true);
+drop policy if exists anon_select on public.decision_log;
+create policy anon_select on public.decision_log for select to anon, authenticated using (true);
+revoke insert, update, delete, truncate on public.company_context, public.decision_log from anon, authenticated;
+grant select on public.company_context, public.decision_log to anon, authenticated;
+
+-- The front end records a decision through this function only: it sets alerts.status for
+-- alerts and appends to decision_log in one transaction. Decisions are append-only.
+create or replace function public.record_decision(p_ref_type text, p_ref_id text,
+                                                  p_decision text, p_reason text)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_decision not in ('approved', 'rejected') then
+    raise exception 'decision must be approved or rejected';
+  end if;
+  if p_ref_type = 'alert' then
+    update public.alerts set status = p_decision where alert_id = p_ref_id;
+    if not found then raise exception 'unknown alert %', p_ref_id; end if;
+  elsif p_ref_type = 'test' then
+    if not exists (select 1 from public.tests where test_id = p_ref_id) then
+      raise exception 'unknown test %', p_ref_id;
+    end if;
+  else
+    raise exception 'ref_type must be alert or test';
+  end if;
+  insert into public.decision_log (ref_type, ref_id, decision, reason)
+  values (p_ref_type, p_ref_id, p_decision, left(p_reason, 1000));
+end $$;
+revoke all on function public.record_decision(text, text, text, text) from public;
+grant execute on function public.record_decision(text, text, text, text) to anon, authenticated;
