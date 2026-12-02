@@ -1,0 +1,40 @@
+"""End-to-end check that the seed-42 data produces the planted signals through the real pipeline."""
+import pytest
+
+from uplift import config, stats
+from uplift.generate_data import generate
+from uplift.privacy import clean, minimise
+
+
+@pytest.fixture(scope="module")
+def df():
+    return minimise(clean(generate(), salt=b"test-salt")[0])
+
+
+def _final(df, test_id):
+    t = config.TESTS[test_id]
+    daily = stats.daily_test_counts(df, t["variant_col"], t["channel"])
+    per_day = (daily["users_a"].mean() + daily["users_b"].mean()) / 2
+    f = stats.feasibility(t["baseline_rate"], t["min_uplift"], per_day)
+    return f, stats.run_test(daily, f["required_n_per_variant"])
+
+
+def test_test1_winner_day_7_to_9(df):
+    f, out = _final(df, "test_1")
+    assert f["feasible"]
+    assert out[-1].verdict == stats.WINNER and out[-1].winner == "B"
+    assert 7 <= out[-1].day <= 9
+
+
+def test_test2_dead_end_despite_more_opens(df):
+    f, out = _final(df, "test_2")
+    assert out[-1].verdict == stats.DEAD
+    push = df[(df["channel"] == "push") & df["test_2_variant"].notna()]
+    opens = push.groupby("test_2_variant")["opens"].mean()
+    assert opens["B"] > opens["A"] * 1.15   # opens look better, conversion does not move
+
+
+def test_evening_app_alert(df):
+    alerts = stats.first_alerts(stats.detect_behaviours(df))
+    assert list(alerts["behaviour"]) == ["app_evening_purchase"]
+    assert 11 <= int(alerts["day"].iloc[0]) <= 13

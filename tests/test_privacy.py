@@ -125,6 +125,22 @@ def test_gate_blocks_and_logs(payload, kind, tmp_path, monkeypatch):
     assert "example.org" not in lines[-1] and "CUST-000123" not in lines[-1]
 
 
+@pytest.mark.parametrize("text", [
+    "Tel. (0)30 1234567", "06 12 34 56 78", "0 151 2345 6789", "anna(at)example.com",
+    "Anna.Mueller@gmx.de", "Anna.M\u00fcller@gmx.de", "IBAN DE89370400440532013000",
+    "tok_3F2A9C0D1E2B4A5C", "x tok_3f2a9c0d1e2b4a5c_y", "CUST000123", "cust-000123",
+])
+def test_gate_catches_review_cases(text):
+    assert find_pii(text)
+
+
+def test_gate_passes_raw_stats_outputs():
+    from uplift import stats
+    v = stats.daily_verdict(5, 1000, 100, 1000, 140, required_n=5000).as_dict()
+    assert find_pii(v) == {}
+    assert find_pii({"p": 1 / 3, "share": 0.028666666666666667, "days": list(range(1, 15))}) == {}
+
+
 def test_gate_passes_clean_aggregates(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LOG_DIR", tmp_path)
     payload = {"test": "test_1", "users_a": 6313, "conv_a": 250, "users_b": 6485,

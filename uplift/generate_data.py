@@ -49,7 +49,7 @@ TEST2_B_OPEN = 0.24          # B opens more, converts the same
 P_CLICK_GIVEN_OPEN = 0.30
 
 # Emerging behaviour: cumulative adopters by day (day -> count)
-ADOPTION = {8: 120, 9: 280, 10: 480, 11: 720, 12: 950, 13: 1100, 14: 1180}
+ADOPTION = {8: 200, 9: 450, 10: 750, 11: 1050, 12: 1350, 13: 1550, 14: 1700}
 P_ADOPTER_APP_EVENING = 0.75   # share of an adopter's days spent in the app in the evening
 P_ADOPTER_BUY = 0.65
 

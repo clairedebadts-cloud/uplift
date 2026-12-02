@@ -27,18 +27,46 @@ import pandas as pd
 
 from uplift import config
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# International (+CC ...) or national (leading 0) numbers with at least 7 digits in total.
-PHONE_RE = re.compile(
-    r"(?<![\w.,])(?:\+\d{1,3}[\s/-]?(?:\(?\d{1,4}\)?[\s/-]?){1,5}\d{2,}"
-    r"|0\d{2,4}[\s/-]?\d{3,}(?:[\s/-]?\d{2,})*)(?![\w.,]\d)"
-)
-CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
-TOKEN_RE = re.compile(r"\btok_[0-9a-f]{8,}\b")
-CUSTOMER_ID_RE = re.compile(r"\bCUST-\d{4,}\b")
+EMAIL_RE = re.compile(
+    r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"                          # unicode-aware
+    r"|[\w.%+-]+\s?[\(\[]at[\)\]]\s?[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}",       # anna(at)example.com
+    re.I)
+# Phone candidates start with +, (0) or 0 and use space / slash / dash / brackets as separators.
+# A dot is NOT a separator, so decimals such as 0.0123456 are never read as phone numbers.
+_PHONE_CANDIDATE = re.compile(r"(?<![\w.,+])(?:\+|\(0\)\s?|0)[\d\s/()-]{5,}\d")
+CARD_RE = re.compile(r"(?<![\d.])(?:\d[ -]?){12,18}\d(?![\d.]\d)")
+IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b")
+TOKEN_RE = re.compile(r"tok_[0-9a-f]{8,}", re.I)
+CUSTOMER_ID_RE = re.compile(r"\bCUST[-_ ]?\d{4,}\b", re.I)
+
+
+class _PhonePattern:
+    """Regex-like object: candidate match plus 7 to 15 digits in total."""
+
+    @staticmethod
+    def _ok(m: re.Match) -> bool:
+        return 7 <= sum(c.isdigit() for c in m.group(0)) <= 15
+
+    def findall(self, text: str) -> list[str]:
+        return [m.group(0) for m in _PHONE_CANDIDATE.finditer(text) if self._ok(m)]
+
+    def subn(self, repl: str, text: str) -> tuple[str, int]:
+        n = 0
+
+        def sub(m: re.Match) -> str:
+            nonlocal n
+            if self._ok(m):
+                n += 1
+                return repl
+            return m.group(0)
+        return _PHONE_CANDIDATE.sub(sub, text), n
+
+
+PHONE_RE = _PhonePattern()
 
 GATE_PATTERNS = {
     "email": EMAIL_RE,
+    "iban": IBAN_RE,
     "card": CARD_RE,
     "phone": PHONE_RE,
     "customer_token": TOKEN_RE,
@@ -73,6 +101,7 @@ def scrub_text(text: str) -> tuple[str, dict[str, int]]:
     emails first (they contain digits), then cards (long digit runs), then phones."""
     counts = {}
     for name, pattern, placeholder in [("email", EMAIL_RE, "[EMAIL]"),
+                                       ("iban", IBAN_RE, "[IBAN]"),
                                        ("card", CARD_RE, "[CARD]"),
                                        ("phone", PHONE_RE, "[PHONE]")]:
         text, n = pattern.subn(placeholder, text)
@@ -110,7 +139,7 @@ def clean(raw: pd.DataFrame, salt: bytes | None = None) -> tuple[pd.DataFrame, d
     df = df.drop(columns=["street_address"])
 
     # 4. scrub free text
-    totals = {"email": 0, "phone": 0, "card": 0}
+    totals = {"email": 0, "phone": 0, "card": 0, "iban": 0}
 
     def scrub(v: Any) -> Any:
         if not isinstance(v, str):
@@ -124,6 +153,7 @@ def clean(raw: pd.DataFrame, salt: bytes | None = None) -> tuple[pd.DataFrame, d
     report["feedback_text.email"] = totals["email"]
     report["feedback_text.phone"] = totals["phone"]
     report["feedback_text.card"] = totals["card"]
+    report["feedback_text.iban"] = totals["iban"]
     return df, report
 
 

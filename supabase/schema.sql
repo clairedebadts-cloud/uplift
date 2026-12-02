@@ -24,6 +24,7 @@ create table if not exists public.test_daily (
   uplift_pct        double precision,
   p_value           double precision,
   conditional_power double precision,
+  winner            text check (winner in ('A', 'B')),
   verdict           text check (verdict in ('KEEP RUNNING', 'WINNER', 'DEAD END')),
   explanation       text,
   primary key (test_id, day)
@@ -82,6 +83,9 @@ create table if not exists public.judge_results (
   primary key (model, prompt_version, criterion)
 );
 
+-- Columns added after the first run (idempotent)
+alter table public.test_daily add column if not exists winner text check (winner in ('A', 'B'));
+
 -- ---- Row level security -----------------------------------------------------
 do $$
 declare t text;
@@ -105,3 +109,36 @@ create policy anon_update_status on public.alerts
   using (true)
   with check (status in ('pending', 'approved', 'rejected'));
 grant update (status) on public.alerts to anon, authenticated;
+
+-- ---- Stop button --------------------------------------------------------------
+-- Single row. publish.py and every edge function read it first: if paused, no model call,
+-- no new alert and no write except the log line "skipped: paused".
+create table if not exists public.system_state (
+  id             integer primary key default 1 check (id = 1),
+  paused         boolean not null default false,
+  paused_at      timestamptz,
+  paused_by_note text
+);
+insert into public.system_state (id, paused) values (1, false) on conflict (id) do nothing;
+
+create or replace function public.system_state_stamp() returns trigger
+language plpgsql as $$
+begin
+  if new.paused is distinct from old.paused then
+    new.paused_at := case when new.paused then now() else null end;
+  end if;
+  return new;
+end $$;
+drop trigger if exists system_state_stamp on public.system_state;
+create trigger system_state_stamp before update on public.system_state
+  for each row execute function public.system_state_stamp();
+
+alter table public.system_state enable row level security;
+drop policy if exists anon_select on public.system_state;
+create policy anon_select on public.system_state for select to anon, authenticated using (true);
+drop policy if exists anon_update_paused on public.system_state;
+create policy anon_update_paused on public.system_state for update to anon, authenticated
+  using (id = 1) with check (id = 1);
+revoke insert, update, delete, truncate on public.system_state from anon, authenticated;
+grant select on public.system_state to anon, authenticated;
+grant update (paused) on public.system_state to anon, authenticated;

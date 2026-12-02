@@ -24,23 +24,41 @@ DEAD_END_CP = 0.10    # conditional power floor
 MIN_DAYS_BEFORE_DEAD_END = 4
 BASELINE_DAYS = (1, 7)
 RECENT_DAYS = 3
-JOURNEY_MIN_UPLIFT = 0.20  # default MDE when sizing a journey test on a new segment
+JOURNEY_MIN_UPLIFT = 0.30  # planned relative uplift when sizing a journey test on a new segment
+
+# Planned A/B tests (pre-registered baseline and minimum detectable relative uplift)
+TESTS = {
+    "test_1": {"name": "New email template", "variant_col": "test_1_variant", "channel": "email",
+               "description": "Email customers get the current template (A) or the new template (B). "
+                              "Metric: conversion (purchase) per email sent. Opens are tracked but never decide.",
+               "baseline_rate": 0.04, "min_uplift": 0.25},
+    "test_2": {"name": "Push send time", "variant_col": "test_2_variant", "channel": "push",
+               "description": "Push customers get the push at the usual time (A) or at a new send time (B). "
+                              "Metric: conversion (purchase) per push sent. Opens are tracked but never decide.",
+               "baseline_rate": 0.05, "min_uplift": 0.20},
+}
+
+# Guardrails (scope): Uplift does test feasibility, test verdicts and segment alerts, nothing else.
+SCOPE = ["test_feasibility", "test_verdict", "segment_alert"]
+ALLOWED_METRICS = ["conversion", "revenue_per_user", "repeat_purchase"]
+MAX_OPEN_ALERTS = 3
 
 FEEDBACK_LABELS = ["delivery_delay", "price", "product_quality", "app_evening_shopping", "other"]
 
 # ---- Models -----------------------------------------------------------------
-# Exact Nebius IDs are confirmed with GET /models in step 4.
-DEEPSEEK_MODEL = os.getenv("UPLIFT_DEEPSEEK_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash")
+# Exact IDs confirmed with GET /models on 2026-12-02.
+DEEPSEEK_MODEL = os.getenv("UPLIFT_DEEPSEEK_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
 KIMI_MODEL = os.getenv("UPLIFT_KIMI_MODEL", "moonshotai/Kimi-K3.1-Pro")
 HAIKU_MODEL = "claude-haiku-5-5"        # eval baseline only
-JUDGE_MODEL = os.getenv("UPLIFT_JUDGE_MODEL", "")  # set after listing OpenAI models
+JUDGE_MODEL = os.getenv("UPLIFT_JUDGE_MODEL", "gpt-5.4-mini")  # newest explicitly small GPT in the OpenAI model list, 2026-12-02
 
 # Prices in USD per 1M tokens: (input, output, verified)
 # UNVERIFIED placeholders until the real builder-pack prices are provided.
 PRICES = {
     DEEPSEEK_MODEL: (0.10, 0.40, False),  # UNVERIFIED placeholder
     KIMI_MODEL: (1.00, 3.00, False),      # UNVERIFIED placeholder
-    HAIKU_MODEL: (1.00, 5.00, False),     # UNVERIFIED until checked against Anthropic pricing
+    JUDGE_MODEL: (0.0, 0.0, False),       # UNVERIFIED: judge price not yet provided
+    HAIKU_MODEL: (0.10, 0.50, True),      # Anthropic published price (prompts <= 100K tokens)
 }
 
 
