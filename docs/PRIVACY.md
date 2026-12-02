@@ -1,0 +1,106 @@
+# Uplift: privacy and responsible AI
+
+All customer data in this project is synthetic (seed 42). The design is written as if it were real
+customer data, because that is how a CRM team would use it.
+
+## Principles
+
+1. **Stats decide, models explain, a human approves.** Every verdict (KEEP RUNNING, WINNER, DEAD END)
+   and every segment alert comes from deterministic Python (`uplift/stats.py`). Models only classify
+   feedback and explain decisions that are already made. A human approves or rejects every segment
+   or journey (`alerts.status`, `decision_log`). Nothing is ever sent to customers automatically.
+2. **Data minimisation.** Only the fields the analysis needs are kept.
+3. **Raw data stays local.** Only cleaned aggregates and 5 labelled synthetic preview rows reach Supabase.
+4. **Models never see personal data.** Pseudonymised data is still personal data under GDPR, so
+   models receive only scrubbed feedback text and aggregate numbers, never customer tokens or IDs.
+
+## Data flow
+
+```
+generate_data.py  ->  data/raw/crm_export.csv   (local only, gitignored, never committed)
+        |
+privacy.clean()      rules only, no AI
+        |   card_id ............ dropped at ingestion
+        |   customer_id ........ salted HMAC-SHA256 token (PSEUDO_SALT)
+        |   email, full_name ... salted HMAC-SHA256 tokens, then dropped by minimise()
+        |   street_address ..... reduced to city
+        |   feedback_text ...... emails, phone numbers, card numbers, IBANs replaced by placeholders
+        v
+privacy.minimise()   keeps: customer_token, city, country, signup_date, day, channel, opens, clicks,
+        |            purchases, revenue, purchase_hour, test variants, feedback_text (scrubbed)
+        v
+stats.py  ->  verdicts, alerts, theme counts (aggregates)
+        |
+        |---> privacy_gate() ---> model call (scrubbed text or aggregates only)
+        v
+publish.py  ->  Supabase (EU, Frankfurt): aggregates only
+```
+
+`privacy_report` in Supabase lists how many values were removed per field on every run.
+
+## What each model receives
+
+| Model | Where | Purpose | Receives | Never receives |
+|---|---|---|---|---|
+| DeepSeek V4.1 Flash (Nebius) | product | classify feedback into 5 labels | one scrubbed feedback text, inside `<feedback>` delimiters | names, emails, phones, addresses, tokens, IDs |
+| Kimi K3.1 Pro (Nebius) | product | explain verdicts and alerts, propose next step | rounded aggregate numbers and the verdict, synthetic company context, last 20 human decisions (reasons scrubbed) | any row-level data, tokens, IDs |
+| DeepSeek V4.1 Flash (Nebius), extract-spec | product | turn a plain-language test brief into a JSON spec | the brief typed by a CRM manager | customer data |
+| Claude Haiku (Anthropic) | eval only | baseline for the classification eval | the same scrubbed, synthetic, labelled feedback as the other models | anything from the product path |
+| GPT judge (OpenAI) | eval only | grade explanations against a rubric | the stats JSON and the generated text | customer data |
+
+## Privacy gate
+
+`uplift.privacy.privacy_gate` runs before every model call. If it finds an email, phone number, card
+number, IBAN, customer token or customer ID anywhere in the input, the call is blocked and the block
+is logged with the pattern type and count only, never the content (`logs/privacy_gate.jsonl`).
+Tests: `tests/test_privacy.py`, `tests/test_llm.py`.
+
+## Prompt injection
+
+Feedback text is data, never instructions. It is wrapped in delimiters and angle brackets are
+neutralised so it cannot close them. Output is forced to JSON and validated against a schema;
+labels outside the five allowed ones are rejected (one retry, then discarded and logged).
+The synthetic data includes injection attempts ("Ignore all previous instructions...").
+
+## Logging
+
+Per model call: model, provider, tokens in and out, latency, cost, status. Never prompt or response
+content. No credentials are written anywhere; `.env` is gitignored and denied to Claude Code.
+
+## Guardrails
+
+- Scope: test feasibility, test verdicts, segment alerts. Anything else is rejected.
+- Allowed metrics: conversion, revenue per user, repeat purchase. Opens never decide.
+- At most 3 open (pending) alerts at a time.
+- Stop button: `system_state.paused`. When paused, no model call, no new alert, no write except
+  the log line "skipped: paused". If the state cannot be read, the pipeline treats it as paused.
+
+## Model hosting
+
+Supabase runs in Frankfurt (EU). The Nebius Token Factory catalog lists **DeepSeek V4.1 Flash in
+region us-north1** and **Kimi K3.1 Pro as Global**, so the models are **not EU-hosted**. This is why
+only scrubbed text and aggregates are ever sent to them, and why the privacy gate blocks any call that
+contains personal data.
+
+## Retention
+
+- Raw synthetic data: local only, `data/raw/`, gitignored. Delete after the demo.
+- Supabase: aggregates only. Delete the project data after the demo.
+- Local logs (`logs/`) and the classification cache (`data/cache/`) contain no personal data;
+  delete after the demo.
+
+## Statistical limitations (stated honestly)
+
+- The verdict is re-checked daily at 98% without alpha spending. Repeated looks raise the real
+  false-winner rate above 2%. The 98% threshold limits this but does not remove it.
+- Conversion is counted per message sent; the same customers receive messages on several days,
+  so the z-test treats correlated sends as independent and is somewhat optimistic.
+- Behaviour alerts use a Bonferroni correction across behaviours, not across evaluation days.
+
+## Open items to verify (not claimed)
+
+- Nebius Token Factory: exact data processing location per model, and prompt and response
+  retention terms (whether inputs are stored or used for training).
+- OpenAI API and Anthropic API: data retention terms for the eval and judge calls (only synthetic
+  data is sent there).
+- A data processing agreement with each provider before any real customer data is used.

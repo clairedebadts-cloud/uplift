@@ -53,11 +53,13 @@ HAIKU_MODEL = "claude-haiku-5-5"        # eval baseline only
 JUDGE_MODEL = os.getenv("UPLIFT_JUDGE_MODEL", "gpt-5.4-mini")  # newest explicitly small GPT in the OpenAI model list, 2026-12-02
 
 # Prices in USD per 1M tokens: (input, output, verified)
-# UNVERIFIED placeholders until the real builder-pack prices are provided.
+# Nebius prices verified on the Nebius model pages on 2026-12-02 (provided by the team).
+# The V4.1 Flash price applies to the served ID deepseek-ai/DeepSeek-V4.1-Flash-1017.
+# Kimi cached input (0.20) is not tracked separately: all input is costed at the full 2.00 (conservative).
 PRICES = {
-    DEEPSEEK_MODEL: (0.10, 0.40, False),  # UNVERIFIED placeholder
-    KIMI_MODEL: (1.00, 3.00, False),      # UNVERIFIED placeholder
-    JUDGE_MODEL: (0.0, 0.0, False),       # UNVERIFIED: judge price not yet provided
+    DEEPSEEK_MODEL: (0.30, 1.20, True),
+    KIMI_MODEL: (2.00, 10.00, True),
+    JUDGE_MODEL: (0.0, 0.0, False),       # UNVERIFIED: judge price not provided; cost reported as unknown
     HAIKU_MODEL: (0.10, 0.50, True),      # Anthropic published price (prompts <= 100K tokens)
 }
 
