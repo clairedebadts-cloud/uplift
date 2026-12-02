@@ -106,10 +106,16 @@ Deno.serve(async (req: Request) => {
     return json({ error: "The brief contains personal data. Remove it and try again.", found }, 400);
   }
 
+  const baseUrl = Deno.env.get("NEBIUS_BASE_URL");
+  const apiKey = Deno.env.get("NEBIUS_API_KEY");
+  if (!baseUrl || !apiKey) {
+    console.log(JSON.stringify({ event: "config_missing", base_url_set: !!baseUrl, api_key_set: !!apiKey }));
+    return json({ error: "model not configured: set NEBIUS_API_KEY and NEBIUS_BASE_URL as Edge Function secrets" }, 503);
+  }
   const t0 = Date.now();
-  const r = await fetch(`${Deno.env.get("NEBIUS_BASE_URL")!.replace(/\/$/, "")}/chat/completions`, {
+  const r = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${Deno.env.get("NEBIUS_API_KEY")}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: MODEL, temperature: 0, max_tokens: 1200, response_format: { type: "json_object" },
       messages: [{ role: "system", content: SYSTEM },

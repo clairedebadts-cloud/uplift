@@ -42,8 +42,8 @@ re-checked on harder data. DeepSeek-V4-Flash-0731 was requested but is not serve
 
 - DeepSeek V4.1 Flash ($0.30 / $1.20 per 1M) and Kimi K3.1 Pro ($2.00 / $10.00; cached input not
   tracked, so cost is slightly overstated): verified on Nebius model pages, 2026-12-02.
-- Nemotron-3-Nano-30B-A3B ($0.06 / $0.24 per 1M): team's catalog figures; GET /models returns no
-  prices, so **not verified**.
+- Nemotron-3-Nano-30B-A3B ($0.06 / $0.24 per 1M): input price confirmed on Nebius's Nemotron page;
+  output price from third-party listings of Nebius pricing, **not confirmed** by Nebius.
 - Claude Haiku ($0.10 / $0.50 per 1M): taken from the Claude API model table in Claude Code's
   built-in reference (cached 2026-11-03), **not verified** on Anthropic's live pricing page.
 

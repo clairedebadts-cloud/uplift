@@ -64,7 +64,8 @@ JUDGE_MODEL = os.getenv("UPLIFT_JUDGE_MODEL", "gpt-5.4-mini")  # newest explicit
 # The V4.1 Flash price applies to the served ID deepseek-ai/DeepSeek-V4.1-Flash-1017.
 # Kimi cached input (0.20) is not tracked separately: all input is costed at the full 2.00 (conservative).
 PRICES = {
-    NANO_MODEL: (0.06, 0.24, False),      # UNVERIFIED: team's catalog figures; /models returns no price
+    NANO_MODEL: (0.06, 0.24, False),      # input 0.06 confirmed on Nebius's Nemotron page; output 0.24 from
+                                          # third-party listings of Nebius pricing, so overall not verified
     DEEPSEEK_MODEL: (0.30, 1.20, True),
     KIMI_MODEL: (2.00, 10.00, True),
     JUDGE_MODEL: (0.0, 0.0, False),       # UNVERIFIED: judge price not provided; cost reported as unknown
