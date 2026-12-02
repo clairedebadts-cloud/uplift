@@ -16,7 +16,10 @@ Supabase schema, publish pipeline and the `extract-spec` edge function.
   `uv pip freeze > requirements.txt`. Never add an unpinned line.
 - No em dashes in any text the front end shows (explanations, proposals, labels, docs shown in UI).
 - Log per model call: model, tokens in/out, latency, cost. Never log prompt or response content.
-  Never log or write the Anthropic access token.
+- Claude Haiku auth: plain `Anthropic()` with no api_key/auth_token; the SDK uses the ant CLI
+  default profile in ~/.config/anthropic. ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN must be unset
+  (they override the profile). No subprocess, no print-credentials. If the call fails, skip the
+  Claude baseline and report it.
 
 ## GDPR and AI practice (mandatory)
 - Data minimisation: keep only the fields the analysis needs. `card_id` is dropped at ingestion.
