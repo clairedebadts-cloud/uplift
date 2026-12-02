@@ -9,4 +9,4 @@ Write:
 - next_step: one concrete next step (for a test: what to do now or a next test to run; for an alert:
   a segment definition and a journey idea that a human must approve before anything is sent)
 
-Answer with JSON only: {"explanation": "...", "next_step": "..."}
+Answer with JSON only: {"explanation": "...", "next_step": "...", "goal": "<goal id or null>"}
