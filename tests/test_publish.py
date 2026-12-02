@@ -97,3 +97,15 @@ def test_sample_preview_masks_cards_and_is_labelled_synthetic():
         assert "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022" in r["raw"]["card_id"]
         assert not find_pii(r["raw"]["card_id"])          # masked form is not a card number
         assert r["clean"]["card_token"].startswith("ctok_")
+
+
+def test_supported_goal_only_accepts_known_goal_ids():
+    from uplift.llm import CallResult, Explanation
+    ctx = publish.parse_context()
+    assert publish.goal_ids(ctx) == ["G1", "G2", "G3", "G4"]
+    ok = lambda g: CallResult("m", "ok", Explanation(explanation="x", next_step="y", goal=g), "")
+    assert publish.supported_goal(ok("G3"), ctx) == "G3"
+    assert publish.supported_goal(ok("G3 Grow app revenue share"), ctx) == "G3"
+    assert publish.supported_goal(ok("G9"), ctx) is None          # invented goal rejected
+    assert publish.supported_goal(ok(None), ctx) is None
+    assert publish.supported_goal(None, ctx) is None

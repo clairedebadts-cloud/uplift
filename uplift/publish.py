@@ -200,6 +200,18 @@ def text_of(r: llm.CallResult | None, with_goal: bool = False) -> str | None:
     return text
 
 
+def goal_ids(ctx: dict[str, str]) -> list[str]:
+    return re.findall(r"^(G\d+)\b", ctx.get("goals_2027", ""), re.M)
+
+
+def supported_goal(r: llm.CallResult | None, ctx: dict[str, str]) -> str | None:
+    """Only a goal id that exists in the company context is accepted; anything else -> None."""
+    if r is None or r.status != "ok" or not r.data.goal:
+        return None
+    m = re.match(r"\s*(G\d+)\b", r.data.goal)
+    return m.group(1) if m and m.group(1) in goal_ids(ctx) else None
+
+
 def sample_preview(raw: pd.DataFrame, cleaned: pd.DataFrame) -> list[dict]:
     fb = raw["feedback_text"].fillna("")
     idx = list(raw.index[fb.str.contains("@")][:2]) + list(raw.index[fb.str.contains(r"\+\d")][:2]) + \
@@ -258,6 +270,7 @@ def run(use_models: bool = True) -> dict:
         v["explanation"] = text_of(r, with_goal=v["verdict"] != stats.KEEP)
     for a, r in zip(kept, results[len(daily):]):
         a["proposal"] = text_of(r, with_goal=True)
+        a["supported_goal"] = supported_goal(r, ctx)
 
     rows = {
         "tests": tests,
@@ -271,10 +284,12 @@ def run(use_models: bool = True) -> dict:
         "test_breakdown": breakdowns,
         "alerts": [{k: a.get(k) for k in ["alert_id", "day_triggered", "behaviour", "account_type", "users_affected",
                                           "baseline_share", "recent_share", "p_value",
-                                          "min_users_needed", "proposal"]} for a in kept],
+                                          "min_users_needed", "proposal", "supported_goal"]} for a in kept],
+        "company_context": [{"key": k, "value": v} for k, v in ctx.items()],
     }
     # never overwrite a human-written proposal with an empty one if a model call failed
-    rows["alerts"] = [{k: v for k, v in a.items() if not (k == "proposal" and v is None)} for a in rows["alerts"]]
+    rows["alerts"] = [{k: v for k, v in a.items() if not (k in ("proposal", "supported_goal") and v is None)}
+                      for a in rows["alerts"]]
     rows["test_daily"] = [{k: v for k, v in r.items() if not (k == "explanation" and v is None)}
                           for r in rows["test_daily"]]
 
@@ -282,11 +297,11 @@ def run(use_models: bool = True) -> dict:
         assert_no_em_dash(data, table)
     conflict = {"tests": "test_id", "test_daily": "test_id,day", "privacy_report": "field",
                 "sample_preview": "row_no", "theme_daily": "day,theme", "alerts": "alert_id",
-                "test_breakdown": "test_id,account_type"}
+                "test_breakdown": "test_id,account_type", "company_context": "key"}
     if control.paused(client):  # re-check right before writing
         return {"skipped": "paused"}
     for table in ["tests", "test_daily", "test_breakdown", "privacy_report", "sample_preview",
-                  "theme_daily", "alerts"]:
+                  "theme_daily", "alerts", "company_context"]:
         if rows[table]:
             client.table(table).upsert(rows[table], on_conflict=conflict[table]).execute()
     summary = {t: len(r) for t, r in rows.items()}
