@@ -62,11 +62,11 @@ def first_detection_day(days: pd.Series, labels: pd.Series) -> int | None:
     return None
 
 
-def load_heldout() -> pd.DataFrame:
-    """Frozen multilingual held-out set (eval/heldout_v1.jsonl), scrubbed like product feedback."""
-    from eval import heldout
+def load_heldout(name: str = "heldout") -> pd.DataFrame:
+    """Frozen multilingual held-out set (heldout_v1 or hardset_v1), scrubbed like product feedback."""
+    from eval import hardset, heldout
     from uplift.privacy import scrub_text
-    fb = pd.DataFrame(heldout.load()).rename(columns={"text": "feedback_text", "label": "feedback_label"})
+    fb = pd.DataFrame((heldout if name == "heldout" else hardset).load()).rename(columns={"text": "feedback_text", "label": "feedback_label"})
     fb["feedback_text"] = fb["feedback_text"].map(lambda t: scrub_text(t)[0])
     fb["in_eval"] = True
     return fb
@@ -87,7 +87,7 @@ def run_model(model_id: str, texts: list[str]) -> list[llm.CallResult]:
 
 
 def evaluate(publish: bool = True, dataset: str = "heldout") -> pd.DataFrame:
-    fb = load_heldout() if dataset == "heldout" else load_feedback()
+    fb = load_heldout(dataset) if dataset in ("heldout", "hard") else load_feedback()
     texts = fb["feedback_text"].tolist()
     ev = fb["in_eval"].to_numpy()
     y_true = fb.loc[ev, "feedback_label"].tolist()
@@ -142,12 +142,13 @@ def evaluate(publish: bool = True, dataset: str = "heldout") -> pd.DataFrame:
                 by_lang.append({"model": method, "lang": lang, "n": int(m.sum()),
                                 "accuracy": round(float(np.mean([a == b for a, b in zip(yp, yt)])), 4),
                                 "macro_f1": round(macro_f1(yt, yp), 4)})
-        pd.DataFrame(by_lang).to_csv(EVAL_DIR / "results_by_language.csv", index=False)
+        lang_file = "results_by_language.csv" if dataset == "heldout" else f"results_by_language_{dataset}.csv"
+        pd.DataFrame(by_lang).to_csv(EVAL_DIR / lang_file, index=False)
     out = pd.DataFrame(rows)
     out["accuracy"] = out["accuracy"].astype(float).round(4)
     out["macro_f1"] = out["macro_f1"].astype(float).round(4)
     EVAL_DIR.mkdir(exist_ok=True)
-    suffix = "" if dataset == "heldout" else "_template_not_representative"
+    suffix = {"heldout": "", "hard": "_hard"}.get(dataset, "_template_not_representative")
     out.to_csv(EVAL_DIR / f"results{suffix}.csv", index=False)
     config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(preds).assign(day=fb["day"], truth=fb["feedback_label"], in_eval=fb["in_eval"]) \
@@ -171,14 +172,17 @@ def evaluate(publish: bool = True, dataset: str = "heldout") -> pd.DataFrame:
                 "pii_leaks", "first_detection_day", "monthly_cost_usd_50k"]
         pub = out[out.get("skipped", pd.Series([None] * len(out))).isna()][cols]
         records = json.loads(pub.to_json(orient="records"))
-        client.table("eval_results").upsert(records, on_conflict="model").execute()
+        tag = {"heldout": "heldout_v1", "hard": "hardset_v1"}[dataset]
+        for rec in records:
+            rec["dataset"] = tag
+        client.table("eval_results").upsert(records, on_conflict="model,dataset").execute()
     return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-publish", action="store_true")
-    ap.add_argument("--dataset", choices=["heldout", "template"], default="heldout")
+    ap.add_argument("--dataset", choices=["heldout", "hard", "template"], default="heldout")
     args = ap.parse_args()
     if args.dataset == "template" and not args.no_publish:
         raise SystemExit("template results are not representative and are never published")

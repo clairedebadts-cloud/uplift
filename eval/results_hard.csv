@@ -1,0 +1,6 @@
+model,provider,accuracy,macro_f1,cost_per_1k_usd,median_latency_ms,pii_leaks,first_detection_day,monthly_cost_usd_50k,invalid_or_failed,price_verified
+keyword-rules,none (rules),0.42,0.4214,0.0,0.122,0,11,0.0,0,True
+deepseek-v4.1-flash,nebius,1.0,1.0,0.1606,1109.9,0,10,8.03,0,True
+kimi-k3.1-pro,nebius,1.0,1.0,1.7117,1025.2,0,10,85.59,0,True
+claude-haiku-5-5,anthropic,1.0,1.0,0.047,499.7,0,10,2.35,0,False
+nemotron-3-nano-30b-a3b,nebius,0.99,0.99,0.0473,835.5,0,10,2.37,0,False
