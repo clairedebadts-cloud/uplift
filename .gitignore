@@ -10,3 +10,4 @@ data/clean/
 node_modules/
 supabase/.temp/
 .pytest_cache/
+private/

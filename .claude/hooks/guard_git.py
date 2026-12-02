@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ENV_TOKEN = re.compile(r"(?<![\w.-])\.env(?:\.[\w-]+)?(?![\w/.-])")
-RAW_PATH = re.compile(r"data/(raw|work|clean)")
+RAW_PATH = re.compile(r"data/(raw|work|clean)|(^|[\s/])private/")
 READERS = re.compile(r"(?:^|[\s;&|(])(cat|head|tail|less|more|grep|egrep|rg|sed|awk|cp|mv|source|\.|xxd|od|strings|base64|bat)\s")
 
 
@@ -31,7 +31,7 @@ def staged_forbidden() -> list[str]:
     bad = []
     for path in out.splitlines():
         name = path.rsplit("/", 1)[-1]
-        if path.startswith(("data/raw/", "data/work/", "data/clean/")) or (name.startswith(".env") and name != ".env.example"):
+        if path.startswith(("data/raw/", "data/work/", "data/clean/", "private/")) or (name.startswith(".env") and name != ".env.example"):
             bad.append(path)
     return bad
 
