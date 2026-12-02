@@ -61,6 +61,16 @@ def first_detection_day(days: pd.Series, labels: pd.Series) -> int | None:
     return None
 
 
+def load_heldout() -> pd.DataFrame:
+    """Frozen multilingual held-out set (eval/heldout_v1.jsonl), scrubbed like product feedback."""
+    from eval import heldout
+    from uplift.privacy import scrub_text
+    fb = pd.DataFrame(heldout.load()).rename(columns={"text": "feedback_text", "label": "feedback_label"})
+    fb["feedback_text"] = fb["feedback_text"].map(lambda t: scrub_text(t)[0])
+    fb["in_eval"] = True
+    return fb
+
+
 def load_feedback() -> pd.DataFrame:
     df = minimise(pipeline.process()[0])
     fb = df.loc[df["feedback_text"].notna(), ["day", "feedback_text", "feedback_label"]].reset_index(drop=True)
@@ -75,8 +85,8 @@ def run_model(model_id: str, texts: list[str]) -> list[llm.CallResult]:
         return list(pool.map(lambda t: llm.classify_feedback(t, model=model_id, purpose="eval_classify"), texts))
 
 
-def evaluate(publish: bool = True) -> pd.DataFrame:
-    fb = load_feedback()
+def evaluate(publish: bool = True, dataset: str = "heldout") -> pd.DataFrame:
+    fb = load_heldout() if dataset == "heldout" else load_feedback()
     texts = fb["feedback_text"].tolist()
     ev = fb["in_eval"].to_numpy()
     y_true = fb.loc[ev, "feedback_label"].tolist()
@@ -121,18 +131,32 @@ def evaluate(publish: bool = True) -> pd.DataFrame:
         })
 
     truth_day = first_detection_day(fb["day"], fb["feedback_label"])
+    by_lang = []
+    if "lang" in fb.columns:
+        for method, labels in preds.items():
+            for lang in sorted(fb["lang"].unique()):
+                m = (fb["lang"] == lang).to_numpy() & ev
+                yt = fb.loc[m, "feedback_label"].tolist()
+                yp = list(np.array(labels)[m])
+                by_lang.append({"model": method, "lang": lang, "n": int(m.sum()),
+                                "accuracy": round(float(np.mean([a == b for a, b in zip(yp, yt)])), 4),
+                                "macro_f1": round(macro_f1(yt, yp), 4)})
+        pd.DataFrame(by_lang).to_csv(EVAL_DIR / "results_by_language.csv", index=False)
     out = pd.DataFrame(rows)
     out["accuracy"] = out["accuracy"].astype(float).round(4)
     out["macro_f1"] = out["macro_f1"].astype(float).round(4)
     EVAL_DIR.mkdir(exist_ok=True)
-    out.to_csv(EVAL_DIR / "results.csv", index=False)
+    suffix = "" if dataset == "heldout" else "_template_not_representative"
+    out.to_csv(EVAL_DIR / f"results{suffix}.csv", index=False)
     config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(preds).assign(day=fb["day"], truth=fb["feedback_label"], in_eval=fb["in_eval"]) \
-        .to_csv(config.CACHE_DIR / "eval_predictions.csv", index=False)
-    meta = {"n_eval": int(ev.sum()), "n_feedback_all": len(fb), "unique_texts": int(fb["feedback_text"].nunique()),
+        .to_csv(config.CACHE_DIR / f"eval_predictions_{dataset}.csv", index=False)
+    from eval.heldout import KEYWORDS_SHA256
+    meta = {"dataset": dataset, "keywords_sha256": KEYWORDS_SHA256, "judge_or_generator": config.JUDGE_MODEL,
+            "n_eval": int(ev.sum()), "n_feedback_all": len(fb), "unique_texts": int(fb["feedback_text"].nunique()),
             "ground_truth_first_detection_day": truth_day, "seed": config.SEED,
             "inputs_with_pii": int(sum(bool(find_pii(t)) for t in texts))}
-    (EVAL_DIR / "results_meta.json").write_text(json.dumps(meta, indent=2))
+    (EVAL_DIR / f"results{suffix}_meta.json").write_text(json.dumps(meta, indent=2))
     print(out.to_string(index=False))
     print(json.dumps(meta))
 
@@ -153,8 +177,11 @@ def evaluate(publish: bool = True) -> pd.DataFrame:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-publish", action="store_true")
+    ap.add_argument("--dataset", choices=["heldout", "template"], default="heldout")
     args = ap.parse_args()
-    evaluate(publish=not args.no_publish)
+    if args.dataset == "template" and not args.no_publish:
+        raise SystemExit("template results are not representative and are never published")
+    evaluate(publish=not args.no_publish, dataset=args.dataset)
 
 
 if __name__ == "__main__":

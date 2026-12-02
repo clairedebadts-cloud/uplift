@@ -200,4 +200,4 @@ def explain(payload: dict, model: str = config.KIMI_MODEL, prompt_version: str =
     if context:
         system += "\n\n" + context
     user = "<stats>\n" + json.dumps(payload, sort_keys=True) + "\n</stats>"
-    return call_json(model, system, user, Explanation, purpose, max_tokens=1500)
+    return call_json(model, system, user, Explanation, purpose, max_tokens=4000)

@@ -1,0 +1,8 @@
+{
+  "n_eval": 200,
+  "n_feedback_all": 301,
+  "unique_texts": 94,
+  "ground_truth_first_detection_day": 10,
+  "seed": 42,
+  "inputs_with_pii": 0
+}
