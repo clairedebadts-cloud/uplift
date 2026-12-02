@@ -1,0 +1,9 @@
+pandas
+numpy
+scipy
+openai
+anthropic
+python-dotenv
+supabase
+streamlit
+pytest
