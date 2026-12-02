@@ -40,6 +40,21 @@ publish.py  ->  Supabase (EU, Frankfurt): aggregates only
 `privacy_report` in Supabase lists, per field, how many raw values were replaced and how
 (tokenised, reduced to city, scrubbed) on every run.
 
+## Processing order (uplift/pipeline.py)
+
+1. The raw export (`data/raw/crm_export_v2.csv`) is read-only: never modified, moved or
+   overwritten. Its SHA-256 checksum is recorded before processing.
+2. It is copied to `data/work/`; all tokenisation and scrubbing run on the copy only.
+3. The clean, minimised output is written to `data/clean/`. Only aggregates and the 5 masked
+   preview rows go to Supabase.
+4. The raw checksum is verified unchanged, then the working copy is deleted (also when a step fails).
+   If the checksum changed, the run stops and nothing is published.
+5. Each step (checksum recorded, copied, tokenised, scrubbed, clean written, checksum verified,
+   working copy deleted) is logged to `logs/privacy_pipeline.jsonl` with counts only.
+
+`data/raw/`, `data/work/` and `data/clean/` are gitignored, and a git hook blocks staging them.
+A test checks that the raw file is byte-identical after a full run.
+
 ## Card data
 
 - `card_id` is not dropped: it is replaced at ingestion by a keyed HMAC-SHA256 token, keyed with

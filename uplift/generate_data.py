@@ -278,11 +278,11 @@ def generate(seed: int = config.SEED) -> pd.DataFrame:
 
 
 def main() -> None:
-    df = generate()
-    config.RAW_DIR.mkdir(parents=True, exist_ok=True)
-    path = config.RAW_DIR / "crm_export.csv"
-    df.to_csv(path, index=False)
-    print(f"wrote {len(df):,} rows, {df['feedback_text'].notna().sum()} feedback rows -> {path.relative_to(config.ROOT)}")
+    """Creates the raw export once. An existing raw export is never overwritten."""
+    from uplift.pipeline import ensure_raw_export, raw_path
+    existed = raw_path().exists()
+    path = ensure_raw_export()
+    print(f"{'kept existing' if existed else 'created'} read-only raw export -> {path.relative_to(config.ROOT)}")
 
 
 if __name__ == "__main__":

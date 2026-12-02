@@ -22,8 +22,8 @@ import numpy as np
 import pandas as pd
 
 from uplift import config, keywords, llm, stats
-from uplift.generate_data import generate
-from uplift.privacy import clean, find_pii, minimise
+from uplift import pipeline
+from uplift.privacy import find_pii, minimise
 
 EVAL_DIR = config.ROOT / "eval"
 N_EVAL = 200
@@ -62,7 +62,7 @@ def first_detection_day(days: pd.Series, labels: pd.Series) -> int | None:
 
 
 def load_feedback() -> pd.DataFrame:
-    df = minimise(clean(generate())[0])
+    df = minimise(pipeline.process()[0])
     fb = df.loc[df["feedback_text"].notna(), ["day", "feedback_text", "feedback_label"]].reset_index(drop=True)
     fb["in_eval"] = False
     fb.loc[fb.sample(n=N_EVAL, random_state=config.SEED).index, "in_eval"] = True

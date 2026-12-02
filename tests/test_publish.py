@@ -45,7 +45,7 @@ def test_paused_means_no_model_call_no_write(monkeypatch, tmp_logs):
     monkeypatch.setattr(publish, "supabase_client", lambda: client)
     called = []
     monkeypatch.setattr(llm, "_raw_call", lambda *a, **k: called.append(1))
-    monkeypatch.setattr(publish, "generate", lambda: called.append("generate"))
+    monkeypatch.setattr(publish.pipeline, "process", lambda *a, **k: called.append("process"))
     assert publish.run(use_models=True) == {"skipped": "paused"}
     assert called == [] and client.writes == []
     assert "skipped: paused" in (tmp_logs / "pipeline.log").read_text()

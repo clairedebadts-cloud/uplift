@@ -31,6 +31,10 @@ Supabase schema, publish pipeline and the `extract-spec` edge function.
   Card tokens and customer tokens are blocked by the privacy gate before any model call.
 - business_account_id is tokenised with the same keyed HMAC (`btok_`); account_type (private or
   business) stays readable and is a segment dimension. No fraud detection is built.
+- Privacy pipeline order (`uplift/pipeline.py`), mandatory: the raw export in `data/raw/` is
+  read-only (never modified, moved, overwritten or deleted); record its SHA-256; copy to `data/work/`;
+  tokenise and scrub the copy only; write clean output to `data/clean/`; verify the raw checksum is
+  unchanged; delete the working copy; log each step without personal data.
 - Raw data stays local (`data/raw/`, gitignored). Only cleaned aggregates and 5 labelled synthetic
   preview rows go to Supabase.
 - Pseudonymised data is still personal data under GDPR. Models only ever receive scrubbed text and

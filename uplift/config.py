@@ -9,6 +9,8 @@ load_dotenv(ROOT / ".env")
 
 RAW_DIR = ROOT / "data" / "raw"
 CACHE_DIR = ROOT / "data" / "cache"
+WORK_DIR = ROOT / "data" / "work"     # temporary working copy, deleted after each run
+CLEAN_DIR = ROOT / "data" / "clean"   # clean, minimised output
 LOG_DIR = ROOT / "logs"
 PROMPTS_DIR = ROOT / "prompts"
 

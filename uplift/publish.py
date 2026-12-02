@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from uplift import config, control, llm, stats
-from uplift.generate_data import generate
+from uplift import pipeline
 from uplift.privacy import ACTIONS, clean, mask_card, minimise, scrub_text
 
 CONTEXT_FILE = config.ROOT / "context" / "company_context.md"
@@ -227,10 +227,8 @@ def run(use_models: bool = True) -> dict:
     if control.paused(client):
         return {"skipped": "paused"}
 
-    raw = generate()
-    config.RAW_DIR.mkdir(parents=True, exist_ok=True)
-    raw.to_csv(config.RAW_DIR / "crm_export.csv", index=False)
-    cleaned, report = clean(raw)
+    cleaned, report = pipeline.process()   # raw stays read-only; work copy deleted
+    raw = pipeline.read_raw()               # read-only, for the 5 masked preview rows
     df = minimise(cleaned)
 
     tests, daily = build_tests(df)

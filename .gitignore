@@ -5,6 +5,8 @@ __pycache__/
 .venv/
 logs/
 data/cache/
+data/work/
+data/clean/
 node_modules/
 supabase/.temp/
 .pytest_cache/
