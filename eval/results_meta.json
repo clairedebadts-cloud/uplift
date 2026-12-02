@@ -1,0 +1,11 @@
+{
+  "dataset": "heldout",
+  "keywords_sha256": "7690f8eb5eda17670716a6bb0940148e9dd70002fde3d1997da05d46c69c8788",
+  "judge_or_generator": "gpt-5.4-mini",
+  "n_eval": 200,
+  "n_feedback_all": 200,
+  "unique_texts": 200,
+  "ground_truth_first_detection_day": 10,
+  "seed": 42,
+  "inputs_with_pii": 0
+}

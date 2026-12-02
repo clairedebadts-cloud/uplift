@@ -62,7 +62,9 @@ PRICES = {
     DEEPSEEK_MODEL: (0.30, 1.20, True),
     KIMI_MODEL: (2.00, 10.00, True),
     JUDGE_MODEL: (0.0, 0.0, False),       # UNVERIFIED: judge price not provided; cost reported as unknown
-    HAIKU_MODEL: (0.10, 0.50, True),      # Anthropic published price (prompts <= 100K tokens)
+    HAIKU_MODEL: (0.10, 0.50, False),     # UNVERIFIED: from the Claude API model table in Claude Code's
+                                          # built-in reference (cached 2026-11-03), prompts <= 100K tokens;
+                                          # not checked on Anthropic's live pricing page
 }
 
 

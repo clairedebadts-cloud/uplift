@@ -1,0 +1,5 @@
+model,provider,accuracy,macro_f1,cost_per_1k_usd,median_latency_ms,pii_leaks,first_detection_day,monthly_cost_usd_50k,invalid_or_failed,price_verified
+keyword-rules,none (rules),0.68,0.6854,0.0,0.046,0,10,0.0,0,True
+deepseek-v4.1-flash,nebius,1.0,1.0,0.1369,749.8,0,10,6.85,0,True
+kimi-k3.1-pro,nebius,1.0,1.0,1.4877,1218.9,0,10,74.39,0,True
+claude-haiku-5-5,anthropic,1.0,1.0,0.0454,486.7,0,10,2.27,0,False
