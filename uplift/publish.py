@@ -5,7 +5,8 @@ Run: .venv/bin/python -m uplift.publish [--no-models]
 - Stop button first: if system_state.paused, nothing runs and only "skipped: paused" is logged.
 - Raw data stays local (data/raw/). Only cleaned aggregates and 5 labelled synthetic preview
   rows are written to Supabase, with the service role key (local only).
-- Stats decide. Kimi explains with the company context and the last 20 human decisions.
+- Stats decide. Kimi explains with the company context (in the prompt only).
+- Human decisions are stored in decision_log (via record_decision) and are not fed back to models.
 - New alerts are only added while fewer than MAX_OPEN_ALERTS are pending; an existing alert's
   status (a human decision) is never overwritten.
 """
@@ -70,14 +71,6 @@ def context_text(ctx: dict[str, str], decisions: list[dict]) -> str:
             parts.append(f"- {d['ref_type']} {d['ref_id']}: {d['decision']}. Reason: {reason}")
         parts.append("</past_human_decisions>")
     return "\n".join(parts)
-
-
-def recent_decisions(client, n: int = 20) -> list[dict]:
-    try:
-        return (client.table("decision_log").select("ref_type,ref_id,decision,reason")
-                .order("decided_at", desc=True).limit(n).execute().data or [])
-    except Exception:
-        return []
 
 
 def assert_no_em_dash(rows: list[dict], table: str) -> None:
@@ -244,7 +237,7 @@ def run(use_models: bool = True) -> dict:
             control.log_line(f"alert {a['alert_id']} not added: {config.MAX_OPEN_ALERTS} alerts already open")
 
     ctx = parse_context()
-    context = context_text(ctx, recent_decisions(client))
+    context = context_text(ctx, [])  # decisions are logged only, not fed back
     payloads = [explain_payload_test(v) for v in daily] + [explain_payload_alert(a) for a in kept]
     results = run_explanations(payloads, context, use_models)
     for v, r in zip(daily, results[:len(daily)]):
@@ -263,7 +256,6 @@ def run(use_models: bool = True) -> dict:
         "alerts": [{k: a.get(k) for k in ["alert_id", "day_triggered", "behaviour", "users_affected",
                                           "baseline_share", "recent_share", "p_value",
                                           "min_users_needed", "proposal"]} for a in kept],
-        "company_context": [{"key": k, "value": v} for k, v in ctx.items()],
     }
     # never overwrite a human-written proposal with an empty one if a model call failed
     rows["alerts"] = [{k: v for k, v in a.items() if not (k == "proposal" and v is None)} for a in rows["alerts"]]
@@ -273,12 +265,10 @@ def run(use_models: bool = True) -> dict:
     for table, data in rows.items():
         assert_no_em_dash(data, table)
     conflict = {"tests": "test_id", "test_daily": "test_id,day", "privacy_report": "field",
-                "sample_preview": "row_no", "theme_daily": "day,theme", "alerts": "alert_id",
-                "company_context": "key"}
+                "sample_preview": "row_no", "theme_daily": "day,theme", "alerts": "alert_id"}
     if control.paused(client):  # re-check right before writing
         return {"skipped": "paused"}
-    for table in ["tests", "test_daily", "privacy_report", "sample_preview", "theme_daily", "alerts",
-                  "company_context"]:
+    for table in ["tests", "test_daily", "privacy_report", "sample_preview", "theme_daily", "alerts"]:
         if rows[table]:
             client.table(table).upsert(rows[table], on_conflict=conflict[table]).execute()
     summary = {t: len(r) for t, r in rows.items()}

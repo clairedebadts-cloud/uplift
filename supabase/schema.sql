@@ -71,7 +71,9 @@ create table if not exists public.eval_results (
   macro_f1          double precision,
   cost_per_1k_usd   double precision,
   median_latency_ms double precision,
-  pii_leaks         integer
+  pii_leaks         integer,
+  first_detection_day integer,
+  monthly_cost_usd_50k double precision
 );
 
 create table if not exists public.judge_results (
@@ -85,6 +87,8 @@ create table if not exists public.judge_results (
 
 -- Columns added after the first run (idempotent)
 alter table public.test_daily add column if not exists winner text check (winner in ('A', 'B'));
+alter table public.eval_results add column if not exists first_detection_day integer;
+alter table public.eval_results add column if not exists monthly_cost_usd_50k double precision;
 
 -- ---- Row level security -----------------------------------------------------
 do $$
@@ -143,14 +147,8 @@ revoke insert, update, delete, truncate on public.system_state from anon, authen
 grant select on public.system_state to anon, authenticated;
 grant update (paused) on public.system_state to anon, authenticated;
 
--- ---- Company context (read by Kimi with every explanation and proposal) --------
-create table if not exists public.company_context (
-  key   text primary key,
-  value text not null
-);
-
 -- ---- Decision memory: a human approves or rejects, with a reason ----------------
--- Models read the last 20 decisions as context; no model ever writes or changes them.
+-- Decisions are stored only; they are not fed back to models, and no model writes them.
 create table if not exists public.decision_log (
   id         bigint generated always as identity primary key,
   ref_type   text not null check (ref_type in ('alert', 'test')),
@@ -160,14 +158,11 @@ create table if not exists public.decision_log (
   decided_at timestamptz not null default now()
 );
 
-alter table public.company_context enable row level security;
 alter table public.decision_log enable row level security;
-drop policy if exists anon_select on public.company_context;
-create policy anon_select on public.company_context for select to anon, authenticated using (true);
 drop policy if exists anon_select on public.decision_log;
 create policy anon_select on public.decision_log for select to anon, authenticated using (true);
-revoke insert, update, delete, truncate on public.company_context, public.decision_log from anon, authenticated;
-grant select on public.company_context, public.decision_log to anon, authenticated;
+revoke insert, update, delete, truncate on public.decision_log from anon, authenticated;
+grant select on public.decision_log to anon, authenticated;
 
 -- The front end records a decision through this function only: it sets alerts.status for
 -- alerts and appends to decision_log in one transaction. Decisions are append-only.
