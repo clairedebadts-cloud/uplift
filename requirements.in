@@ -5,5 +5,4 @@ openai
 anthropic
 python-dotenv
 supabase
-streamlit
 pytest
