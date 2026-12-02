@@ -62,7 +62,7 @@ def _anthropic():
     return anthropic.Anthropic()  # ant CLI default profile in ~/.config/anthropic
 
 
-PROVIDER = {config.DEEPSEEK_MODEL: "nebius", config.KIMI_MODEL: "nebius",
+PROVIDER = {config.DEEPSEEK_MODEL: "nebius", config.KIMI_MODEL: "nebius", config.NANO_MODEL: "nebius",
             config.JUDGE_MODEL: "openai", config.HAIKU_MODEL: "anthropic"}
 
 
@@ -184,6 +184,15 @@ def _fence(text: str) -> str:
 def classify_feedback(text: str, model: str = config.DEEPSEEK_MODEL, purpose: str = "classify") -> CallResult:
     user = f"<feedback>\n{_fence(text)}\n</feedback>"
     return call_json(model, load_prompt("classify_v1.md"), user, FeedbackLabel, purpose, max_tokens=1024)
+
+
+def classify_product(text: str) -> CallResult:
+    """Product path: primary classifier, fallback when the output fails validation or the call errors.
+    A blocked call is never retried on another model (the gate would block it there too)."""
+    r = classify_feedback(text, model=config.CLASSIFIER_MODEL, purpose="product_classify")
+    if r.status in ("invalid", "error"):
+        return classify_feedback(text, model=config.CLASSIFIER_FALLBACK, purpose="product_classify_fallback")
+    return r
 
 
 EM_DASHES = re.compile(r"\s*[—–]\s*")

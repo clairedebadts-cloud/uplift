@@ -15,8 +15,16 @@ Hand-check: 20 random items (`eval/handcheck.md`) checked by a human; 20/20 labe
 | DeepSeek V4.1 Flash | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | $0.14 | $6.85 | 750 ms | 10 | 0 |
 | Kimi K3.1 Pro | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | $1.49 | $74.39 | 1,219 ms | 10 | 0 |
 | Claude Haiku (eval only) | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | $0.05* | $2.27* | 487 ms | 10 | 0 |
+| Nemotron-3-Nano-30B-A3B | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | $0.04* | $1.99* | 823 ms | 10 | 0 |
 
-Ground-truth first detection day: 10. \*Haiku price unverified (see below).
+Ground-truth first detection day: 10. \*Price unverified (see below).
+
+**Product classifier:** Nemotron-3-Nano-30B-A3B (`nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B`) matched
+DeepSeek V4.1 Flash on accuracy in every language at about 3.4x lower cost, so it is now the
+product classifier; V4.1 Flash is the fallback when Nano's output fails validation or the call
+errors. Given the ceiling effect below and the unverified Nano price, this choice should be
+re-checked on harder data. DeepSeek-V4-Flash-0731 was requested but is not served by Nebius
+(GET /models, 2026-12-02), so it was not evaluated.
 
 ### Caveats
 
@@ -34,6 +42,8 @@ Ground-truth first detection day: 10. \*Haiku price unverified (see below).
 
 - DeepSeek V4.1 Flash ($0.30 / $1.20 per 1M) and Kimi K3.1 Pro ($2.00 / $10.00; cached input not
   tracked, so cost is slightly overstated): verified on Nebius model pages, 2026-12-02.
+- Nemotron-3-Nano-30B-A3B ($0.06 / $0.24 per 1M): team's catalog figures; GET /models returns no
+  prices, so **not verified**.
 - Claude Haiku ($0.10 / $0.50 per 1M): taken from the Claude API model table in Claude Code's
   built-in reference (cached 2026-11-03), **not verified** on Anthropic's live pricing page.
 

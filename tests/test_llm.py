@@ -73,3 +73,22 @@ def test_explanation_schema_and_em_dash_removal(monkeypatch):
 def test_cost():
     pin, pout, _ = config.PRICES[config.HAIKU_MODEL]
     assert llm.cost_usd(config.HAIKU_MODEL, 1_000_000, 1_000_000) == pytest.approx(pin + pout)
+
+
+def test_product_classifier_falls_back_on_invalid_output(monkeypatch):
+    seen = []
+
+    def raw(model, system, user, max_tokens):
+        seen.append(model)
+        return ('{"label": "refund"}' if model == config.CLASSIFIER_MODEL else '{"label": "price"}'), 10, 2
+    monkeypatch.setattr(llm, "_raw_call", raw)
+    r = llm.classify_product("Too expensive")
+    assert r.status == "ok" and r.data.label == "price" and r.model == config.CLASSIFIER_FALLBACK
+    assert seen[0] == config.CLASSIFIER_MODEL and seen[-1] == config.CLASSIFIER_FALLBACK
+
+
+def test_product_classifier_no_fallback_when_blocked(monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "_raw_call", lambda *a, **k: seen.append(1))
+    r = llm.classify_product("mail a.b@example.com")
+    assert r.status == "blocked" and seen == []

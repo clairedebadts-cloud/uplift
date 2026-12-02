@@ -112,15 +112,15 @@ def build_breakdowns(df: pd.DataFrame, tests: list[dict], daily: list[dict]) -> 
 
 
 def classify_all(feedback: pd.DataFrame, use_models: bool) -> pd.Series:
-    """DeepSeek labels for scrubbed feedback, cached locally by text hash."""
+    """Classifier labels (Nemotron Nano, V4.1 Flash fallback) for scrubbed feedback, cached by text hash."""
     config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = config.CACHE_DIR / "classifications.json"
     cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
-    key = lambda t: hashlib.sha256(f"{config.DEEPSEEK_MODEL}|{t}".encode()).hexdigest()
+    key = lambda t: hashlib.sha256(f"{config.CLASSIFIER_MODEL}>{config.CLASSIFIER_FALLBACK}|{t}".encode()).hexdigest()
     todo = [t for t in feedback["feedback_text"].unique() if key(t) not in cache]
     if use_models and todo:
         with ThreadPoolExecutor(max_workers=8) as pool:
-            for t, r in zip(todo, pool.map(lambda t: llm.classify_feedback(t, purpose="product_classify"), todo)):
+            for t, r in zip(todo, pool.map(llm.classify_product, todo)):
                 if r.status == "ok":
                     cache[key(t)] = r.data.label
         cache_file.write_text(json.dumps(cache))

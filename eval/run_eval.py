@@ -33,6 +33,7 @@ MODELS = [
     ("deepseek-v4.1-flash", "nebius", config.DEEPSEEK_MODEL),
     ("kimi-k3.1-pro", "nebius", config.KIMI_MODEL),
     ("claude-haiku-5-5", "anthropic", config.HAIKU_MODEL),
+    ("nemotron-3-nano-30b-a3b", "nebius", config.NANO_MODEL),
 ]
 
 

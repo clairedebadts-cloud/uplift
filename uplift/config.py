@@ -51,6 +51,11 @@ FEEDBACK_LABELS = ["delivery_delay", "price", "product_quality", "app_evening_sh
 # Exact IDs confirmed with GET /models on 2026-12-02.
 DEEPSEEK_MODEL = os.getenv("UPLIFT_DEEPSEEK_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
 KIMI_MODEL = os.getenv("UPLIFT_KIMI_MODEL", "moonshotai/Kimi-K3.1-Pro")
+NANO_MODEL = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B"   # cost candidate for classification
+# Product classifier: Nemotron Nano matched V4.1 Flash on heldout_v1 (1.00 all languages) at
+# about 3.4x lower cost (price unverified). V4.1 Flash is the fallback when Nano's output fails validation.
+CLASSIFIER_MODEL = NANO_MODEL
+CLASSIFIER_FALLBACK = DEEPSEEK_MODEL
 HAIKU_MODEL = "claude-haiku-5-5"        # eval baseline only
 JUDGE_MODEL = os.getenv("UPLIFT_JUDGE_MODEL", "gpt-5.4-mini")  # newest explicitly small GPT in the OpenAI model list, 2026-12-02
 
@@ -59,6 +64,7 @@ JUDGE_MODEL = os.getenv("UPLIFT_JUDGE_MODEL", "gpt-5.4-mini")  # newest explicit
 # The V4.1 Flash price applies to the served ID deepseek-ai/DeepSeek-V4.1-Flash-1017.
 # Kimi cached input (0.20) is not tracked separately: all input is costed at the full 2.00 (conservative).
 PRICES = {
+    NANO_MODEL: (0.06, 0.24, False),      # UNVERIFIED: team's catalog figures; /models returns no price
     DEEPSEEK_MODEL: (0.30, 1.20, True),
     KIMI_MODEL: (2.00, 10.00, True),
     JUDGE_MODEL: (0.0, 0.0, False),       # UNVERIFIED: judge price not provided; cost reported as unknown
