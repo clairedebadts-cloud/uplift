@@ -1,7 +1,9 @@
 """Privacy layer (rules only, no AI) and the privacy gate in front of every model call.
 
 clean(raw) -> (clean_df, report)
-  - drops card_id at ingestion
+  - replaces card_id with a keyed HMAC-SHA256 card token (PSEUDO_SALT); the raw number never leaves
+    the local pipeline. Same card -> same token, so shared cards and payment-method changes stay
+    detectable. Unkeyed hashes are not allowed: card numbers can be brute-forced.
   - replaces email and full_name with salted HMAC-SHA256 tokens (PSEUDO_SALT)
   - replaces customer_id with a salted token as well (pseudonymised data is still personal data)
   - reduces street_address to city (street_address dropped, city kept)
@@ -36,7 +38,8 @@ EMAIL_RE = re.compile(
 _PHONE_CANDIDATE = re.compile(r"(?<![\w.,+])(?:\+|\(0\)\s?|0)[\d\s/()-]{5,}\d")
 CARD_RE = re.compile(r"(?<![\d.])(?:\d[ -]?){12,18}\d(?![\d.]\d)")
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b")
-TOKEN_RE = re.compile(r"tok_[0-9a-f]{8,}", re.I)
+TOKEN_RE = re.compile(r"(?<![a-z])tok_[0-9a-f]{8,}", re.I)
+CARD_TOKEN_RE = re.compile(r"ctok_[0-9a-f]{8,}", re.I)
 CUSTOMER_ID_RE = re.compile(r"\bCUST[-_ ]?\d{4,}\b", re.I)
 
 
@@ -70,11 +73,12 @@ GATE_PATTERNS = {
     "card": CARD_RE,
     "phone": PHONE_RE,
     "customer_token": TOKEN_RE,
+    "card_token": CARD_TOKEN_RE,
     "customer_id": CUSTOMER_ID_RE,
 }
 
 ANALYSIS_COLUMNS = [
-    "customer_token", "city", "country", "signup_date", "day", "channel", "opens", "clicks",
+    "customer_token", "card_token", "city", "country", "signup_date", "day", "channel", "opens", "clicks",
     "purchases", "revenue", "purchase_hour", "test_1_variant", "test_2_variant", "feedback_text",
     "feedback_label",  # ground truth: used by the eval only, never sent to a model
 ]
@@ -90,10 +94,32 @@ def _salt() -> bytes:
     return config.env("PSEUDO_SALT").encode()
 
 
-def pseudonymise(value: str, salt: bytes | None = None) -> str:
+def pseudonymise(value: str, salt: bytes | None = None, prefix: str = "tok_") -> str:
+    """Keyed HMAC-SHA256 token. Never a plain hash: without the secret key the token cannot be
+    reversed by hashing every possible input (card numbers and emails are guessable)."""
     salt = salt if salt is not None else _salt()
     digest = hmac.new(salt, str(value).encode(), hashlib.sha256).hexdigest()
-    return f"tok_{digest[:16]}"
+    return f"{prefix}{digest[:16]}"
+
+
+def card_token(card_number: str, salt: bytes | None = None) -> str:
+    """Same card -> same token, whatever the formatting (spaces, dashes)."""
+    digits = re.sub(r"\D", "", str(card_number))
+    return pseudonymise(digits, salt, prefix="ctok_")
+
+
+def mask_card(card_number: str) -> str:
+    """Display form for the synthetic preview only: 4970 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 0012."""
+    digits = re.sub(r"\D", "", str(card_number))
+    return f"{digits[:4]} \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 {digits[-4:]}"
+
+
+# What happened to each field (privacy_report.action)
+ACTIONS = {
+    "card_id": "tokenised", "customer_id": "tokenised", "email": "tokenised", "full_name": "tokenised",
+    "street_address": "reduced to city", "feedback_text.email": "scrubbed",
+    "feedback_text.phone": "scrubbed", "feedback_text.card": "scrubbed", "feedback_text.iban": "scrubbed",
+}
 
 
 def scrub_text(text: str) -> tuple[str, dict[str, int]]:
@@ -114,8 +140,18 @@ def clean(raw: pd.DataFrame, salt: bytes | None = None) -> tuple[pd.DataFrame, d
     df = raw.copy()
     report: dict[str, int] = {}
 
-    # 1. drop card_id at ingestion
+    # 1. card_id -> keyed card token at ingestion; the raw number is dropped
     report["card_id"] = int(df["card_id"].notna().sum())
+    card_cache: dict[str, str] = {}
+
+    def ctok(v: Any) -> Any:
+        if pd.isna(v):
+            return v
+        if v not in card_cache:
+            card_cache[v] = card_token(v, salt)
+        return card_cache[v]
+
+    df["card_token"] = df["card_id"].map(ctok)
     df = df.drop(columns=["card_id"])
 
     # 2. pseudonymise direct identifiers

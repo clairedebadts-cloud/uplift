@@ -23,7 +23,7 @@ import pandas as pd
 
 from uplift import config, control, llm, stats
 from uplift.generate_data import generate
-from uplift.privacy import clean, minimise, scrub_text
+from uplift.privacy import ACTIONS, clean, mask_card, minimise, scrub_text
 
 CONTEXT_FILE = config.ROOT / "context" / "company_context.md"
 EM_DASH = re.compile(r"[—–]")
@@ -193,12 +193,13 @@ def sample_preview(raw: pd.DataFrame, cleaned: pd.DataFrame) -> list[dict]:
         list(raw.index[raw["feedback_text"].isna()][:1])
     raw_cols = ["customer_id", "email", "full_name", "street_address", "city", "country", "card_id",
                 "day", "channel", "purchases", "feedback_text"]
-    clean_cols = ["customer_token", "city", "country", "day", "channel", "purchases", "feedback_text"]
+    clean_cols = ["customer_token", "card_token", "city", "country", "day", "channel", "purchases", "feedback_text"]
     rows = []
     for n, i in enumerate(idx, start=1):
         r = {k: (None if pd.isna(raw.at[i, k]) else raw.at[i, k]) for k in raw_cols}
         c = {k: (None if pd.isna(cleaned.at[i, k]) else cleaned.at[i, k]) for k in clean_cols}
         r = {k: (int(v) if hasattr(v, "item") else v) for k, v in r.items()}
+        r["card_id"] = mask_card(r["card_id"])  # raw card numbers never leave the local pipeline
         c = {k: (int(v) if hasattr(v, "item") else v) for k, v in c.items()}
         rows.append({"row_no": n, "raw": {"_label": "synthetic", **r}, "clean": {"_label": "synthetic", **c},
                      "synthetic": True})
@@ -250,7 +251,8 @@ def run(use_models: bool = True) -> dict:
         "test_daily": [{k: v[k] for k in ["test_id", "day", "users_a", "conv_a", "users_b", "conv_b",
                                           "uplift_pct", "p_value", "conditional_power", "verdict",
                                           "winner", "explanation"]} for v in daily],
-        "privacy_report": [{"field": k, "removed_count": n} for k, n in report.items()],
+        "privacy_report": [{"field": k, "removed_count": n, "action": ACTIONS.get(k, "removed")}
+                           for k, n in report.items()],
         "sample_preview": sample_preview(raw, cleaned),
         "theme_daily": themes,
         "alerts": [{k: a.get(k) for k in ["alert_id", "day_triggered", "behaviour", "users_affected",

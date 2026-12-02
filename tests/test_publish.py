@@ -84,3 +84,15 @@ def test_context_scrubs_decision_reasons():
                                [{"ref_type": "alert", "ref_id": "a1", "decision": "rejected",
                                  "reason": "ask anna@example.com first"}])
     assert "anna@example.com" not in ctx and "[EMAIL]" in ctx
+
+
+def test_sample_preview_masks_cards_and_is_labelled_synthetic():
+    raw = generate()
+    cleaned, _ = clean(raw, salt=b"test-salt")
+    rows = publish.sample_preview(raw, cleaned)
+    assert len(rows) == 5
+    for r in rows:
+        assert r["synthetic"] and r["raw"]["_label"] == "synthetic"
+        assert "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022" in r["raw"]["card_id"]
+        assert not find_pii(r["raw"]["card_id"])          # masked form is not a card number
+        assert r["clean"]["card_token"].startswith("ctok_")

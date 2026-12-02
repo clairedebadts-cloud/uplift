@@ -32,7 +32,8 @@ create table if not exists public.test_daily (
 
 create table if not exists public.privacy_report (
   field         text primary key,
-  removed_count integer not null
+  removed_count integer not null,
+  action        text  -- tokenised | reduced to city | scrubbed
 );
 
 create table if not exists public.sample_preview (
@@ -87,6 +88,7 @@ create table if not exists public.judge_results (
 
 -- Columns added after the first run (idempotent)
 alter table public.test_daily add column if not exists winner text check (winner in ('A', 'B'));
+alter table public.privacy_report add column if not exists action text;
 alter table public.eval_results add column if not exists first_detection_day integer;
 alter table public.eval_results add column if not exists monthly_cost_usd_50k double precision;
 

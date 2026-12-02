@@ -5,8 +5,8 @@ import pytest
 
 from uplift import config
 from uplift.generate_data import generate
-from uplift.privacy import (PrivacyBlocked, clean, find_pii, minimise, privacy_gate,
-                            pseudonymise, scrub_text)
+from uplift.privacy import (ACTIONS, PrivacyBlocked, card_token, clean, find_pii, mask_card,
+                            minimise, privacy_gate, pseudonymise, scrub_text)
 
 SALT = b"test-salt"
 
@@ -72,6 +72,35 @@ def test_pseudonymise_is_deterministic_and_salted():
 
 # ---- clean() --------------------------------------------------------------------
 
+def test_card_token_is_keyed_deterministic_and_format_independent():
+    a = card_token("4970-1234-5678-0012", SALT)
+    assert a == card_token("4970 1234 5678 0012", SALT) == card_token("4970123456780012", SALT)
+    assert a != card_token("4970-1234-5678-0012", b"other-salt")        # keyed, not a plain hash
+    assert a != card_token("4970-1234-5678-0013", SALT)
+    import hashlib
+    assert a[5:] not in hashlib.sha256(b"4970123456780012").hexdigest()  # not an unkeyed sha256
+    assert a.startswith("ctok_") and len(a) == 21
+
+
+def test_mask_card():
+    assert mask_card("4970-1234-5678-0012") == "4970 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 0012"
+
+
+def test_clean_tokenises_card_and_keeps_shared_cards_detectable(raw, cleaned):
+    df, report = cleaned
+    assert "card_id" not in df.columns
+    assert df["card_token"].str.match(r"^ctok_[0-9a-f]{16}$").all()
+    # one token per distinct raw card, same card -> same token
+    assert df["card_token"].nunique() == raw["card_id"].nunique()
+    pairs = pd.DataFrame({"raw": raw["card_id"], "tok": df["card_token"]}).drop_duplicates()
+    assert pairs["raw"].is_unique and pairs["tok"].is_unique
+    assert "card_token" in minimise(df).columns
+    assert report["card_id"] == len(raw) and ACTIONS["card_id"] == "tokenised"
+    # no raw card number survives anywhere in the clean frame
+    sample = set(raw["card_id"].head(200))
+    assert not any(v in sample for v in df.astype(str).to_numpy().ravel())
+
+
 def test_clean_removes_direct_identifiers(cleaned):
     df, _ = cleaned
     for col in ["card_id", "email", "full_name", "street_address", "customer_id"]:
@@ -92,6 +121,7 @@ def test_clean_report_counts(raw, cleaned):
     n = len(raw)
     for field in ["card_id", "customer_id", "email", "full_name", "street_address"]:
         assert report[field] == n
+    assert set(report) <= set(ACTIONS)
     fb = raw["feedback_text"].dropna()
     assert report["feedback_text.email"] == fb.str.count(r"@").sum()
     assert report["feedback_text.phone"] >= 5
@@ -112,6 +142,7 @@ def test_minimise_keeps_only_analysis_columns(cleaned):
     ({"rows": [{"note": "+49 30 1234567"}]}, "phone"),
     ("card 4000 1234 5678 9012", "card"),
     ({"segment": ["tok_3f2a9c0d1e2b4a5c"]}, "customer_token"),
+    ({"cards": ["ctok_cfcd3443f7303e17"]}, "card_token"),
     ("user CUST-000123 converted", "customer_id"),
 ])
 def test_gate_blocks_and_logs(payload, kind, tmp_path, monkeypatch):

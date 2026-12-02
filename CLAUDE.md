@@ -22,7 +22,13 @@ Supabase schema, publish pipeline and the `extract-spec` edge function.
   Claude baseline and report it.
 
 ## GDPR and AI practice (mandatory)
-- Data minimisation: keep only the fields the analysis needs. `card_id` is dropped at ingestion.
+- Data minimisation: keep only the fields the analysis needs.
+- Pseudonymisation: card_id, customer_id, email and full_name are replaced with keyed HMAC-SHA256
+  tokens (PSEUDO_SALT). Plain unkeyed hashes are never allowed (card numbers and emails can be
+  brute-forced). card_id -> card_token (`ctok_`), same card -> same token, so shared cards and
+  payment-method changes stay detectable. Raw card numbers never leave the local pipeline; the only
+  card data in Supabase is the masked form (4970 •••• •••• 0012) in the 5 synthetic preview rows.
+  Card tokens and customer tokens are blocked by the privacy gate before any model call.
 - Raw data stays local (`data/raw/`, gitignored). Only cleaned aggregates and 5 labelled synthetic
   preview rows go to Supabase.
 - Pseudonymised data is still personal data under GDPR. Models only ever receive scrubbed text and

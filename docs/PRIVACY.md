@@ -20,13 +20,13 @@ customer data, because that is how a CRM team would use it.
 generate_data.py  ->  data/raw/crm_export.csv   (local only, gitignored, never committed)
         |
 privacy.clean()      rules only, no AI
-        |   card_id ............ dropped at ingestion
-        |   customer_id ........ salted HMAC-SHA256 token (PSEUDO_SALT)
-        |   email, full_name ... salted HMAC-SHA256 tokens, then dropped by minimise()
+        |   card_id ............ keyed HMAC-SHA256 card token (ctok_), raw number dropped
+        |   customer_id ........ keyed HMAC-SHA256 token (tok_)
+        |   email, full_name ... keyed HMAC-SHA256 tokens, then dropped by minimise()
         |   street_address ..... reduced to city
         |   feedback_text ...... emails, phone numbers, card numbers, IBANs replaced by placeholders
         v
-privacy.minimise()   keeps: customer_token, city, country, signup_date, day, channel, opens, clicks,
+privacy.minimise()   keeps: customer_token, card_token, city, country, signup_date, day, channel, opens, clicks,
         |            purchases, revenue, purchase_hour, test variants, feedback_text (scrubbed)
         v
 stats.py  ->  verdicts, alerts, theme counts (aggregates)
@@ -36,13 +36,30 @@ stats.py  ->  verdicts, alerts, theme counts (aggregates)
 publish.py  ->  Supabase (EU, Frankfurt): aggregates only
 ```
 
-`privacy_report` in Supabase lists how many values were removed per field on every run.
+`privacy_report` in Supabase lists, per field, how many raw values were replaced and how
+(tokenised, reduced to city, scrubbed) on every run.
+
+## Card data
+
+- `card_id` is not dropped: it is replaced at ingestion by a keyed HMAC-SHA256 token, keyed with
+  `PSEUDO_SALT`. The same is done for email, full name and customer ID.
+- Plain, unkeyed hashes are not allowed: there are few enough card numbers (and guessable emails)
+  that an unkeyed hash can be reversed by hashing every candidate. Without the key, the token
+  cannot be recomputed.
+- The same card always gives the same token (spaces and dashes are ignored), so shared cards
+  across customers and payment-method changes stay detectable.
+- Raw card numbers never leave the local pipeline. The only card data in Supabase is the masked
+  form (for example `4970 •••• •••• 0012`) in the 5 labelled synthetic preview rows.
+- Card tokens (`ctok_...`) and customer tokens (`tok_...`) are blocked by the privacy gate before
+  any model call, like raw card numbers.
+- **In production, Uplift ingests the payment provider's card fingerprint, never card numbers
+  (PCI DSS).** The synthetic export contains card numbers only to show that they are handled safely.
 
 ## What each model receives
 
 | Model | Where | Purpose | Receives | Never receives |
 |---|---|---|---|---|
-| DeepSeek V4.1 Flash (Nebius) | product | classify feedback into 5 labels | one scrubbed feedback text, inside `<feedback>` delimiters | names, emails, phones, addresses, tokens, IDs |
+| DeepSeek V4.1 Flash (Nebius) | product | classify feedback into 5 labels | one scrubbed feedback text, inside `<feedback>` delimiters | names, emails, phones, addresses, card numbers or card tokens, customer tokens, IDs |
 | Kimi K3.1 Pro (Nebius) | product | explain verdicts and alerts, propose next step | rounded aggregate numbers and the verdict, synthetic company context, last 20 human decisions (reasons scrubbed) | any row-level data, tokens, IDs |
 | DeepSeek V4.1 Flash (Nebius), extract-spec | product | turn a plain-language test brief into a JSON spec | the brief typed by a CRM manager | customer data |
 | Claude Haiku (Anthropic) | eval only | baseline for the classification eval | the same scrubbed, synthetic, labelled feedback as the other models | anything from the product path |
@@ -51,7 +68,7 @@ publish.py  ->  Supabase (EU, Frankfurt): aggregates only
 ## Privacy gate
 
 `uplift.privacy.privacy_gate` runs before every model call. If it finds an email, phone number, card
-number, IBAN, customer token or customer ID anywhere in the input, the call is blocked and the block
+number, IBAN, card token, customer token or customer ID anywhere in the input, the call is blocked and the block
 is logged with the pattern type and count only, never the content (`logs/privacy_gate.jsonl`).
 Tests: `tests/test_privacy.py`, `tests/test_llm.py`.
 
