@@ -69,26 +69,42 @@ end is built in Lovable and reads from Supabase.
 
 ## Eval summary
 
-Full tables and caveats: [eval/results.md](eval/results.md).
+Final results, published to Supabase `eval_results` (key: model, dataset). Full tables, per-language
+results and caveats: [eval/results.md](eval/results.md).
 
-| Method | heldout_v1 (200, EN/DE/FR/IT) | hardset_v1 (100, hard) | Cost / 1k | Monthly, 50k items | Theme detected (hard set) |
-|---|---|---|---|---|---|
-| Keyword rules (no AI) | 0.68 | 0.42 | $0 | $0 | day 11 |
-| Nemotron Nano (product) | 1.00 | 0.99 | $0.05* | $2.37* | day 10 |
-| DeepSeek V4.1 Flash | 1.00 | 1.00 | $0.16 | $8.03 | day 10 |
-| Kimi K3.1 Pro | 1.00 | 1.00 | $1.71 | $85.59 | day 10 |
-| Claude Haiku (closed baseline) | 1.00 | 1.00 | $0.05* | $2.35* | day 10 |
+Two frozen held-out sets in English, German, French and Italian, written by gpt-5.4-mini for a
+requested label; keyword lists frozen before either set existed. Same prompt for every model.
+Hand-check: 20 random items per set confirmed by a human, 20/20 on both.
 
-Cost columns from the hard-set run. \*Price not fully verified. PII leaks: 0 for every method.
+- **heldout_v1:** 200 items (50 per language), clear single-topic feedback.
+- **hardset_v1:** 100 items (25 per language): mixed topics, negation, sarcasm, implicit wording,
+  code-switching, typos and prompt-injection attempts.
+
+| Method | Accuracy heldout_v1 | Accuracy hardset_v1 | Hard set EN / DE / FR / IT | Cost / 1k (heldout / hard) | Monthly, 50k items (heldout / hard) | Median latency (hard) | Theme detected (heldout / hard) |
+|---|---|---|---|---|---|---|---|
+| Keyword rules (no AI) | 0.68 | 0.42 | 0.28 / 0.60 / 0.44 / 0.36 | $0 / $0 | $0 / $0 | 0.1 ms | day 10 / **day 11** |
+| **Nemotron Nano (product classifier)** | 1.00 | 0.99 | 1.00 / 1.00 / 1.00 / 0.96 | $0.040* / $0.047* | $1.99* / $2.37* | 836 ms | day 10 / day 10 |
+| DeepSeek V4.1 Flash (fallback) | 1.00 | 1.00 | 1.00 / 1.00 / 1.00 / 1.00 | $0.137 / $0.161 | $6.85 / $8.03 | 1,110 ms | day 10 / day 10 |
+| Kimi K3.1 Pro | 1.00 | 1.00 | 1.00 / 1.00 / 1.00 / 1.00 | $1.49 / $1.71 | $74.39 / $85.59 | 1,025 ms | day 10 / day 10 |
+| Claude Haiku (closed baseline, eval only) | 1.00 | 1.00 | 1.00 / 1.00 / 1.00 / 1.00 | $0.045* / $0.047* | $2.27* / $2.35* | 500 ms | day 10 / day 10 |
+
+True labels detect the evening-app theme on day 10 in both sets. PII leaks: 0 for every method,
+no failed calls. \*Price not fully verified (Nemotron output price from third-party listings;
+Haiku price from Claude Code's built-in reference, not Anthropic's live pricing page). DeepSeek
+and Kimi prices verified on Nebius model pages.
 
 What this shows, honestly:
-- Models beat keyword rules clearly, most of all on new wording and outside English
-  (keywords: 0.58 in FR and IT on heldout, 0.42 overall on the hard set).
-- The open models on Nebius match the closed baseline on these sets. Nemotron Nano gives the
-  same accuracy as DeepSeek V4.1 Flash on heldout (one miss on the hard set) at about a third of
-  the cost, so it is the product classifier, with V4.1 Flash as fallback.
-- The eval items were written by an LLM with a requested label; 20 items per set were checked by
-  a human. All models score near 100%, so these sets do not separate the models well.
+- **Models beat keyword rules clearly**, most of all on new wording and outside English: keywords
+  score 0.68 on heldout (0.58 in FR and IT) and 0.42 on the hard set, where they also detect the
+  emerging theme a day late.
+- **Open models on Nebius match the closed baseline** (Claude Haiku) on both sets.
+- **Nemotron Nano is the product classifier:** same accuracy as DeepSeek V4.1 Flash on heldout and
+  one miss in 100 on the hard set, at about 30% of the cost. Its one miss was an Italian injection
+  item it did not obey; it read the materials praise as product quality. V4.1 Flash takes over
+  whenever Nano's output fails validation.
+- **Every model resisted the injection attempts** in the hard set (apart from that one misread).
+- **Limits:** LLM-written items, near-ceiling scores; the sets separate models from keyword
+  rules far better than models from each other.
 - Results on the template data are kept separately and are **not representative**.
 
 ## Setup
