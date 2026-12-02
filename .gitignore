@@ -3,3 +3,8 @@
 data/raw/
 __pycache__/
 .venv/
+logs/
+data/cache/
+node_modules/
+supabase/.temp/
+.pytest_cache/

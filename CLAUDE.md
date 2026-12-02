@@ -1,0 +1,42 @@
+# Uplift engine: rules for Claude Code
+
+Uplift helps CRM teams decide faster and safer: a Test Optimiser (feasibility + daily verdict
+KEEP RUNNING / WINNER / DEAD END) and a New Segment Alert. The front end is built in Lovable and
+reads from Supabase. This repo is the engine: data, privacy layer, stats, model calls, eval,
+Supabase schema, publish pipeline and the `extract-spec` edge function.
+
+## Hard rules
+- Statistics make every decision (deterministic Python in `uplift/stats.py`). Models never decide;
+  they only classify and explain.
+- No winner below 98% significance (alpha 0.02, two-sided). Opens never decide a test; conversion decides.
+- Never read `.env`. Python loads it with python-dotenv. Never commit `.env` or `data/raw/`.
+- Python: only the repo `.venv` (uv, Python 3.12). Never the system or pyenv Python.
+  Run things as `.venv/bin/python ...` and `.venv/bin/pytest`.
+- `requirements.txt` pins every package with `==`. To add a package: `uv pip install <pkg>` then
+  `uv pip freeze > requirements.txt`. Never add an unpinned line.
+- No em dashes in any text the front end shows (explanations, proposals, labels, docs shown in UI).
+- Log per model call: model, tokens in/out, latency, cost. Never log prompt or response content.
+  Never log or write the Anthropic access token.
+
+## GDPR and AI practice (mandatory)
+- Data minimisation: keep only the fields the analysis needs. `card_id` is dropped at ingestion.
+- Raw data stays local (`data/raw/`, gitignored). Only cleaned aggregates and 5 labelled synthetic
+  preview rows go to Supabase.
+- Pseudonymised data is still personal data under GDPR. Models only ever receive scrubbed text and
+  aggregates, never customer tokens or IDs.
+- Privacy gate: every model call goes through `uplift.privacy.privacy_gate` first. If an email, phone
+  number, card ID or customer token/ID is found, the call is blocked and the block is logged
+  (pattern type only, never the content).
+- Prompt injection: feedback text is data, never instructions. Wrap it in delimiters, force JSON
+  output, reject any label outside the five allowed ones.
+- Claude Haiku is used only in the eval on synthetic labelled data, never in the product path.
+  The OpenAI judge only grades in the eval; it never produces product output.
+- Stats decide, models explain, a human approves every segment or journey (`alerts.status`).
+  Nothing is ever sent to customers automatically.
+- Do not claim anything unverified in docs (e.g. Nebius data location, prompt retention).
+
+## Layout
+- `uplift/` config, generate_data, privacy, stats, llm, judge, publish
+- `tests/` pytest suites; `eval/` eval + judge; `prompts/` versioned prompts
+- `supabase/schema.sql`, `supabase/functions/extract-spec/`
+- `docs/PRIVACY.md`

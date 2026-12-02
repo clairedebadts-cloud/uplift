@@ -1,0 +1,107 @@
+-- Uplift schema. Run once in the Supabase SQL editor (project region: Frankfurt, EU).
+-- Only cleaned aggregates and 5 labelled synthetic preview rows are stored here.
+-- Writes come from publish.py with the service role key (local only).
+-- anon (the Lovable front end) may SELECT everything and may UPDATE only alerts.status.
+
+create table if not exists public.tests (
+  test_id                text primary key,
+  name                   text not null,
+  description            text,
+  baseline_rate          double precision,
+  min_uplift             double precision,
+  required_n_per_variant integer,
+  days_needed            integer,
+  updated_at             timestamptz not null default now()
+);
+
+create table if not exists public.test_daily (
+  test_id           text not null references public.tests(test_id) on delete cascade,
+  day               integer not null,
+  users_a           integer,
+  conv_a            integer,
+  users_b           integer,
+  conv_b            integer,
+  uplift_pct        double precision,
+  p_value           double precision,
+  conditional_power double precision,
+  verdict           text check (verdict in ('KEEP RUNNING', 'WINNER', 'DEAD END')),
+  explanation       text,
+  primary key (test_id, day)
+);
+
+create table if not exists public.privacy_report (
+  field         text primary key,
+  removed_count integer not null
+);
+
+create table if not exists public.sample_preview (
+  row_no    integer primary key,
+  raw       jsonb not null,
+  clean     jsonb not null,
+  synthetic boolean not null default true check (synthetic)
+);
+
+create table if not exists public.theme_daily (
+  day   integer not null,
+  theme text not null,
+  count integer not null,
+  share double precision not null,
+  primary key (day, theme)
+);
+
+create table if not exists public.alerts (
+  alert_id         text primary key,
+  day_triggered    integer,
+  behaviour        text not null,
+  users_affected   integer,
+  baseline_share   double precision,
+  recent_share     double precision,
+  p_value          double precision,
+  min_users_needed integer,
+  proposal         text,
+  status           text not null default 'pending'
+                   check (status in ('pending', 'approved', 'rejected'))
+);
+
+create table if not exists public.eval_results (
+  model             text primary key,
+  provider          text not null,
+  accuracy          double precision,
+  macro_f1          double precision,
+  cost_per_1k_usd   double precision,
+  median_latency_ms double precision,
+  pii_leaks         integer
+);
+
+create table if not exists public.judge_results (
+  model          text not null,
+  prompt_version text not null,
+  criterion      text not null,
+  avg_score      double precision,
+  n_items        integer,
+  primary key (model, prompt_version, criterion)
+);
+
+-- ---- Row level security -----------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['tests','test_daily','privacy_report','sample_preview',
+                           'theme_daily','alerts','eval_results','judge_results']
+  loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists anon_select on public.%I', t);
+    execute format('create policy anon_select on public.%I for select to anon, authenticated using (true)', t);
+    -- defence in depth: front-end roles get read-only privileges
+    execute format('revoke insert, update, delete, truncate on public.%I from anon, authenticated', t);
+    execute format('grant select on public.%I to anon, authenticated', t);
+  end loop;
+end $$;
+
+-- alerts: a human approves or rejects; anon may change only the status column.
+drop policy if exists anon_update_status on public.alerts;
+create policy anon_update_status on public.alerts
+  for update to anon, authenticated
+  using (true)
+  with check (status in ('pending', 'approved', 'rejected'));
+grant update (status) on public.alerts to anon, authenticated;
