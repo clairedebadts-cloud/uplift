@@ -14,6 +14,11 @@ CLEAN_DIR = ROOT / "data" / "clean"   # clean, minimised output
 LOG_DIR = ROOT / "logs"
 PROMPTS_DIR = ROOT / "prompts"
 
+# ---- Tenancy ----------------------------------------------------------------
+# The read-only Demo workspace (fixed id, created in migration 20261203100000_multitenant.sql).
+# The local publish.py run writes the synthetic data here.
+DEMO_WORKSPACE_ID = "00000000-0000-4000-8000-00000000de00"
+
 # ---- Data -------------------------------------------------------------------
 SEED = 42
 N_CUSTOMERS = 5_000

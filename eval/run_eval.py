@@ -175,7 +175,8 @@ def evaluate(publish: bool = True, dataset: str = "heldout") -> pd.DataFrame:
         tag = {"heldout": "heldout_v1", "hard": "hardset_v1"}[dataset]
         for rec in records:
             rec["dataset"] = tag
-        client.table("eval_results").upsert(records, on_conflict="model,dataset").execute()
+            rec["workspace_id"] = None  # global eval row, readable by everyone
+        client.table("eval_results").upsert(records, on_conflict="workspace_id,model,dataset").execute()
     return out
 
 

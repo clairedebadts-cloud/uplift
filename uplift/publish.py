@@ -24,6 +24,7 @@ import pandas as pd
 from uplift import config, control, llm, stats
 from uplift import pipeline
 from uplift.privacy import ACTIONS, clean, mask_card, minimise, scrub_text
+from uplift.tenancy import WorkspaceWriter
 
 CONTEXT_FILE = config.ROOT / "context" / "company_context.md"
 EM_DASH = re.compile(r"[—–]")
@@ -234,10 +235,12 @@ def sample_preview(raw: pd.DataFrame, cleaned: pd.DataFrame) -> list[dict]:
 
 # ---- main --------------------------------------------------------------------------
 
-def run(use_models: bool = True) -> dict:
+def run(use_models: bool = True, workspace_id: str = config.DEMO_WORKSPACE_ID) -> dict:
+    """Demo path: the local synthetic export, published into the Demo workspace."""
     client = supabase_client()
-    if control.paused(client):
+    if control.paused(client, workspace_id):
         return {"skipped": "paused"}
+    writer = WorkspaceWriter(client, workspace_id)
 
     cleaned, report = pipeline.process()   # raw stays read-only; work copy deleted
     raw = pipeline.read_raw()               # read-only, for the 5 masked preview rows
@@ -251,8 +254,7 @@ def run(use_models: bool = True) -> dict:
     alerts = build_alerts(df, themes)
 
     # guardrail: at most MAX_OPEN_ALERTS pending; existing alerts (and their status) are kept
-    existing = {r["alert_id"]: r["status"] for r in
-                (client.table("alerts").select("alert_id,status").execute().data or [])}
+    existing = {r["alert_id"]: r["status"] for r in writer.select("alerts", "alert_id,status")}
     open_count = sum(1 for s in existing.values() if s == "pending")
     kept = []
     for a in alerts:
@@ -295,15 +297,11 @@ def run(use_models: bool = True) -> dict:
 
     for table, data in rows.items():
         assert_no_em_dash(data, table)
-    conflict = {"tests": "test_id", "test_daily": "test_id,day", "privacy_report": "field",
-                "sample_preview": "row_no", "theme_daily": "day,theme", "alerts": "alert_id",
-                "test_breakdown": "test_id,account_type", "company_context": "key"}
-    if control.paused(client):  # re-check right before writing
+    if control.paused(client, workspace_id):  # re-check right before writing
         return {"skipped": "paused"}
     for table in ["tests", "test_daily", "test_breakdown", "privacy_report", "sample_preview",
                   "theme_daily", "alerts", "company_context"]:
-        if rows[table]:
-            client.table(table).upsert(rows[table], on_conflict=conflict[table]).execute()
+        writer.upsert(table, rows[table])
     summary = {t: len(r) for t, r in rows.items()}
     summary["explanations_ok"] = sum(1 for r in results if r is not None and r.status == "ok")
     summary["explanations_total"] = len(results)

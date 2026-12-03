@@ -16,15 +16,16 @@ def log_line(message: str, logfile: str = "pipeline.log") -> None:
         f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {message}\n")
 
 
-def paused(client) -> bool:
-    """`client` is a supabase Client (or a test double with the same table().select() API)."""
+def paused(client, workspace_id: str = config.DEMO_WORKSPACE_ID) -> bool:
+    """`client` is a supabase Client (or a test double with the same table().select() API).
+    The pause switch is per workspace; a workspace without a system_state row counts as paused."""
     try:
-        res = client.table("system_state").select("paused").eq("id", 1).execute()
+        res = client.table("system_state").select("paused").eq("workspace_id", workspace_id).execute()
         rows = res.data or []
         is_paused = bool(rows[0]["paused"]) if rows else True
     except Exception as exc:  # fail closed
         log_line(f"system_state unreadable ({type(exc).__name__}); treating as paused")
         is_paused = True
     if is_paused:
-        log_line("skipped: paused")
+        log_line(f"skipped: paused (workspace {workspace_id})")
     return is_paused

@@ -1,7 +1,7 @@
 // extract-spec: plain-language A/B test brief -> JSON spec -> sample size and days.
 //
 // POST { "brief": string, "baseline_rate"?: number, "daily_users_per_variant"?: number,
-//        "window_days"?: number }
+//        "window_days"?: number, "workspace_id"?: uuid (whose pause switch applies; default Demo) }
 //
 // 1. Stop button: if system_state.paused, no model call; returns {"skipped": "paused"}.
 // 2. Privacy gate: briefs containing emails, phone numbers, card numbers or customer IDs are rejected.
@@ -55,12 +55,16 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-async function paused(): Promise<boolean> {
+const DEMO_WORKSPACE_ID = "00000000-0000-4000-8000-00000000de00";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Pause switch of one workspace (system_state is one row per workspace since migration 004).
+async function paused(workspaceId: string): Promise<boolean> {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) return true; // fail closed
   try {
-    const r = await fetch(`${url}/rest/v1/system_state?id=eq.1&select=paused`, {
+    const r = await fetch(`${url}/rest/v1/system_state?workspace_id=eq.${workspaceId}&select=paused`, {
       headers: { apikey: key, Authorization: `Bearer ${key}` },
     });
     if (!r.ok) return true;
@@ -86,16 +90,22 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 
-  if (await paused()) {
-    console.log(JSON.stringify({ event: "skipped: paused" }));
-    return json({ skipped: "paused" }, 503);
-  }
-
-  let body: { brief?: string; baseline_rate?: number; daily_users_per_variant?: number; window_days?: number };
+  let body: {
+    brief?: string; baseline_rate?: number; daily_users_per_variant?: number; window_days?: number;
+    workspace_id?: string;
+  };
   try {
     body = await req.json();
   } catch {
     return json({ error: "invalid JSON body" }, 400);
+  }
+
+  // The brief is not workspace data; workspace_id only selects whose pause switch applies.
+  const workspaceId = body.workspace_id ?? DEMO_WORKSPACE_ID;
+  if (!UUID_RE.test(workspaceId)) return json({ error: "invalid workspace_id" }, 400);
+  if (await paused(workspaceId)) {
+    console.log(JSON.stringify({ event: "skipped: paused" }));
+    return json({ skipped: "paused" }, 503);
   }
   const brief = (body.brief ?? "").toString().slice(0, 2000);
   if (!brief.trim()) return json({ error: "brief is required" }, 400);
