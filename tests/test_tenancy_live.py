@@ -180,3 +180,21 @@ def test_signed_in_user_cannot_write_demo(env):
     with pytest.raises(APIError):
         a.table("decision_log").insert({"workspace_id": config.DEMO_WORKSPACE_ID, "ref_type": "test",
                                         "ref_id": "test_1", "decision": "approved", "reason": "x"}).execute()
+
+
+def test_workspace_settings_owner_only_and_validated(env):
+    from postgrest.exceptions import APIError
+    a, b, svc, ws_a = env["s"]["a"], env["s"]["b"], env["svc"], env["ws"]["a"]
+    a.rpc("set_workspace_settings", {"p_workspace_id": ws_a, "p_timezone": "Europe/Paris",
+                                     "p_attribution_days": 5}).execute()
+    row = svc.table("workspaces").select("timezone,attribution_days").eq("id", ws_a).execute().data[0]
+    assert row == {"timezone": "Europe/Paris", "attribution_days": 5}
+    for bad in [{"p_timezone": "Mars/Olympus", "p_attribution_days": 3},
+                {"p_timezone": "Europe/Paris", "p_attribution_days": 31}]:
+        with pytest.raises(APIError):
+            a.rpc("set_workspace_settings", {"p_workspace_id": ws_a, **bad}).execute()
+    with pytest.raises(APIError):
+        b.rpc("set_workspace_settings", {"p_workspace_id": ws_a, "p_timezone": "UTC",
+                                         "p_attribution_days": 0}).execute()
+    a.rpc("set_workspace_settings", {"p_workspace_id": ws_a, "p_timezone": "Europe/Berlin",
+                                     "p_attribution_days": 3}).execute()

@@ -95,6 +95,8 @@ class FakeSupabase:
             "jobs": [{"id": 1, "workspace_id": WS_A, "status": "running"},
                      {"id": 2, "workspace_id": WS_B, "status": "running"}],
             "alerts": [], "company_context": [],
+            "workspaces": [{"id": WS_A, "timezone": "Europe/Berlin", "attribution_days": 3},
+                           {"id": WS_B, "timezone": "Europe/Berlin", "attribution_days": 3}],
         }
         self.bucket = Bucket(files or {})
         self.storage = self
@@ -249,3 +251,16 @@ def test_run_dir_is_private_and_removed_even_with_read_only_files(isolate):
 def test_safe_error_never_carries_arbitrary_messages():
     assert worker.safe_error(ValueError("anna@example.com")) == "ValueError"
     assert "401" in worker.safe_error(kl.PullFailed("klaviyo returned 401 on /events"))
+
+
+def test_klaviyo_job_passes_workspace_time_zone_and_window(isolate, no_models):
+    db = FakeSupabase()
+    db.tables["workspaces"][1].update({"timezone": "America/New_York", "attribution_days": 5})
+    seen = {}
+
+    def capture(key, settings, last):
+        seen.update(settings)
+        return kl_pull()(key, settings, last)
+    assert worker.run_job(db, db.job(2), use_models=False, pull_fn=capture) == "done"
+    assert seen["timezone"] == "America/New_York" and seen["attribution_days"] == 5
+    assert seen["feedback_metric"] == "Submitted Feedback"          # source settings kept

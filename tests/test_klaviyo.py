@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pandas as pd
 import pytest
 
 from uplift import config
@@ -19,10 +20,10 @@ NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)   # window: 2026-11-20 .
 KEY = "pk_synthetic_0000_test"
 
 # Independent copy of the allowlist: changing config.KLAVIYO_FIELDS without updating this test fails.
-EXPECTED_FIELDS = {"profile": {"properties"}, "event": {"datetime", "event_properties"},
+EXPECTED_FIELDS = {"profile": {"properties", "location.country"}, "event": {"datetime", "event_properties"},
                    "metric": {"name", "integration"}}
 
-P1, P2, P3, P4 = (f"01JSYNTH00000000000000000{c}" for c in "1234")
+P1, P2, P3, P4, P5 = (f"01JSYNTH00000000000000000{c}" for c in "12345")
 MSG = "01JMSGAB000000000000000001"
 
 
@@ -57,6 +58,7 @@ PROFILES = {
     P3: {"account_type": "private"},
     P4: {},
 }
+COUNTRY = {P1: "Germany", P2: "France", P3: "Germany"}   # P4: no location
 METRICS = [("M_REC", "Received Email"), ("M_OPEN", "Opened Email"), ("M_CLICK", "Clicked Email"),
            ("M_ORDER", "Placed Order"), ("M_FB", "Submitted Feedback"), ("M_OTHER", "Viewed Product")]
 
@@ -114,7 +116,9 @@ class FakeKlaviyo:
         if path == "/profiles":
             ids = re.findall(r'"([^"]+)"', p.get("filter", ""))
             items = [{"type": "profile", "id": i,
-                      "attributes": {"properties": PROFILES.get(i, {}), "email": "leak@example.com"}}
+                      "attributes": {"properties": PROFILES.get(i, {}), "email": "leak@example.com",
+                                     **({"location": {"country": COUNTRY[i], "city": "Leakcity",
+                                                      "address1": "Leakstrasse 1"}} if i in COUNTRY else {})}}
                      for i in ids]
             return self._page(req, items, path)
         return httpx.Response(404)
@@ -136,12 +140,14 @@ def test_maps_to_canonical_columns():
     res = run(fake)
     df = res.df
     assert df.columns.tolist() == RAW_COLUMNS
-    for col in ["email", "full_name", "street_address", "city", "country", "card_id", "signup_date"]:
+    for col in ["email", "full_name", "street_address", "city", "card_id", "signup_date"]:
         assert df[col].isna().all(), col            # never requested from Klaviyo
     d12 = df[df["day"] == 12].set_index("customer_id")
     assert d12.loc[P1, "channel"] == "email" and d12.loc[P1, "opens"] == 2
     assert d12.loc[P2, "clicks"] == 1 and d12.loc[P2, "purchases"] == 1
-    assert d12.loc[P2, "revenue"] == 49.5 and d12.loc[P2, "purchase_hour"] == 21
+    assert d12.loc[P2, "revenue"] == 49.5 and d12.loc[P2, "purchase_hour"] == 22   # 21:15 UTC = 22:15 Berlin
+    assert d12.loc[P1, "country"] == "Germany" and d12.loc[P2, "country"] == "France"
+    assert d12.loc[P4, "country"] is None or d12.loc[P4, "country"] != d12.loc[P4, "country"]
     assert d12.loc[P2, "account_type"] == "business" and d12.loc[P2, "business_account_id"] == "BIZ-0042"
     assert d12.loc[P4, "account_type"] is None or d12.loc[P4, "account_type"] != d12.loc[P4, "account_type"]
     # order without an email touch that day -> web channel, day 3 (Nov 22)
@@ -167,7 +173,7 @@ def test_non_allowlisted_attributes_are_dropped_in_memory():
     df = run(FakeKlaviyo()).df
     text = df.to_csv()
     for leaked in ["anna@example.com", "leak@example.com", "+49 170 0000000", "Favourite", "secret", "Hello",
-                   "x.example"]:
+                   "x.example", "Leakcity", "Leakstrasse"]:
         assert leaked not in text
 
 
@@ -200,6 +206,8 @@ def test_config_allowlist_matches_expected():
 
 @pytest.mark.parametrize("params", [
     {"fields[profile]": "properties,email"},
+    {"fields[profile]": "properties,location.city"},
+    {"fields[profile]": "location"},
     {"fields[event]": "datetime"},                          # wrong endpoint fieldset missing
     {"fields[profile]": "properties", "include": "lists"},
     {"fields[profile]": "properties", "additional-fields[profile]": "predictive_analytics"},
@@ -221,8 +229,8 @@ def test_only_get_with_pinned_revision_and_auth_header():
 
 def test_fields_pulled_is_recorded():
     res = run(FakeKlaviyo())
-    assert set(res.fields_pulled) == {"profile.properties", "event.datetime", "event.event_properties",
-                                      "metric.name", "metric.integration"}
+    assert set(res.fields_pulled) == {"profile.properties", "profile.location.country", "event.datetime",
+                                      "event.event_properties", "metric.name", "metric.integration"}
 
 
 # ---- pagination, retries, failures --------------------------------------------------------
@@ -316,10 +324,10 @@ def test_same_day_without_new_events_pulls_nothing_more():
 
 def test_same_day_with_new_events_pulls_the_window():
     events = default_events()
-    events["M_ORDER"].append(ev("e99", "M_ORDER", P1, "2026-12-03T11:30:00+00:00", {"$value": 5}))
+    events["M_ORDER"].append(ev("e99", "M_ORDER", P5, "2026-12-03T11:30:00+00:00", {"$value": 5}))
     res = run(FakeKlaviyo(events=events), last_sync_at=datetime(2026, 12, 3, 11, 0, tzinfo=timezone.utc))
     assert res.df is not None
-    assert res.df[(res.df["customer_id"] == P1) & (res.df["day"] == 14)]["purchases"].iloc[0] == 1
+    assert res.df[(res.df["customer_id"] == P5) & (res.df["day"] == 14)]["purchases"].iloc[0] == 1
 
 
 # ---- variants that are not reliable --------------------------------------------------------
@@ -349,3 +357,104 @@ def test_missing_message_id_is_reported():
 def test_campaign_without_variation_is_not_a_test():
     tests, notes = kl.detect_tests(_received(None, None))
     assert tests == [] and notes == []
+
+
+# ---- attribution window (workspace time zone) ------------------------------------------------
+
+from zoneinfo import ZoneInfo  # noqa: E402
+
+BERLIN = ZoneInfo("Europe/Berlin")
+W_START = datetime(2026, 11, 20, tzinfo=BERLIN)          # day 1 = 2026-11-20 local
+EMAIL_AT = datetime(2026, 12, 1, 9, 0, tzinfo=BERLIN)    # day 12
+
+
+def _attr_df(order_at, window_days=3, tz=BERLIN, email_at=EMAIL_AT):
+    events = {
+        "received": [{"profile_id": "p1", "dt": email_at, "props": {"$message": "m", "$variation": "V1"}},
+                     {"profile_id": "p2", "dt": email_at, "props": {"$message": "m", "$variation": "V2"}}],
+        "ordered": [{"profile_id": "p1", "dt": order_at, "props": {"$value": 10}}],
+    }
+    tests, _ = kl.detect_tests(events["received"])
+    return kl.to_canonical(events, {}, tests, W_START, 14, None, tz, window_days)
+
+
+def _email_row(df):
+    return df[(df["customer_id"] == "p1") & (df["channel"] == "email")].iloc[0]
+
+
+def test_order_on_day_0_counts_for_the_email():
+    df = _attr_df(datetime(2026, 12, 1, 20, 30, tzinfo=BERLIN))
+    r = _email_row(df)
+    assert r["day"] == 12 and r["purchases"] == 1 and r["test_1_variant"] == "A"
+    assert r["purchase_hour"] == 20 and r["revenue"] == 10
+    assert len(df[df["customer_id"] == "p1"]) == 1          # no separate order row
+
+
+def test_order_on_day_2_counts_for_the_email():
+    df = _attr_df(datetime(2026, 12, 3, 8, 0, tzinfo=BERLIN))
+    r = _email_row(df)
+    assert r["day"] == 12 and r["purchases"] == 1
+    assert len(df[df["customer_id"] == "p1"]) == 1
+
+
+def test_order_on_day_4_is_outside_the_default_window():
+    df = _attr_df(datetime(2026, 12, 5, 8, 0, tzinfo=BERLIN))
+    assert _email_row(df)["purchases"] == 0
+    own = df[(df["customer_id"] == "p1") & (df["day"] == 16)]
+    assert own.empty                                         # day 16 is outside the 14-day window
+    df = _attr_df(datetime(2026, 12, 5, 8, 0, tzinfo=BERLIN), email_at=datetime(2026, 11, 25, 9, 0, tzinfo=BERLIN))
+    r = df[(df["customer_id"] == "p1") & (df["day"] == 6)].iloc[0]
+    assert r["channel"] == "email" and r["purchases"] == 0   # email on day 6, order on day 16: not credited
+
+
+def test_day_4_order_inside_the_analysis_window_gets_its_own_web_row():
+    df = _attr_df(datetime(2026, 11, 29, 8, 0, tzinfo=BERLIN), email_at=datetime(2026, 11, 25, 9, 0, tzinfo=BERLIN))
+    assert df[(df["customer_id"] == "p1") & (df["day"] == 6)].iloc[0]["purchases"] == 0
+    web = df[(df["customer_id"] == "p1") & (df["day"] == 10)].iloc[0]
+    assert web["channel"] == "web" and web["purchases"] == 1
+
+
+def test_window_is_configurable():
+    order = datetime(2026, 12, 5, 8, 0, tzinfo=BERLIN)       # day 4 after the email
+    assert _email_row(_attr_df(order, window_days=4))["purchases"] == 1
+    assert _email_row(_attr_df(datetime(2026, 12, 2, 8, 0, tzinfo=BERLIN), window_days=0))["purchases"] == 0
+    assert _email_row(_attr_df(datetime(2026, 12, 1, 23, 0, tzinfo=BERLIN), window_days=0))["purchases"] == 1
+
+
+def test_order_before_the_email_is_not_credited():
+    df = _attr_df(datetime(2026, 12, 1, 8, 0, tzinfo=BERLIN))   # 1 hour before the email
+    assert _email_row(df)["purchases"] == 0
+    web = df[(df["customer_id"] == "p1") & (df["channel"] == "web")].iloc[0]
+    assert web["day"] == 12 and web["purchases"] == 1 and pd.isna(web["test_1_variant"])
+
+
+def test_days_follow_the_workspace_time_zone():
+    # 23:30 UTC on Dec 4 is 00:30 on Dec 5 in Berlin: day 4 after the email there, day 3 in UTC
+    order = datetime(2026, 12, 4, 23, 30, tzinfo=timezone.utc)
+    assert _email_row(_attr_df(order, tz=BERLIN))["purchases"] == 0
+    assert _email_row(_attr_df(order, tz=ZoneInfo("UTC")))["purchases"] == 1
+    # an email at 23:30 UTC on Nov 30 is received on Dec 1 (day 12) in Berlin
+    df = _attr_df(datetime(2026, 12, 1, 12, 0, tzinfo=BERLIN), email_at=datetime(2026, 11, 30, 23, 30, tzinfo=timezone.utc))
+    assert _email_row(df)["day"] == 12
+
+
+def test_most_recent_email_gets_the_order():
+    events = {"received": [{"profile_id": "p1", "dt": datetime(2026, 11, 30, 9, tzinfo=BERLIN), "props": {}},
+                           {"profile_id": "p1", "dt": datetime(2026, 12, 1, 9, tzinfo=BERLIN), "props": {}}],
+              "ordered": [{"profile_id": "p1", "dt": datetime(2026, 12, 2, 9, tzinfo=BERLIN), "props": {}}]}
+    df = kl.to_canonical(events, {}, [], W_START, 14, None, BERLIN, 3).set_index("day")
+    assert df.loc[11, "purchases"] == 0 and df.loc[12, "purchases"] == 1
+
+
+def test_pull_uses_workspace_settings_and_validates_them():
+    res = run(FakeKlaviyo(), settings={**SETTINGS, "timezone": "Europe/Berlin", "attribution_days": 3})
+    assert "within 3 days" in next(iter(res.tests.values()))["description"]
+    with pytest.raises(kl.PullFailed):
+        run(FakeKlaviyo(), settings={**SETTINGS, "timezone": "Mars/Olympus"})
+    with pytest.raises(kl.PullFailed):
+        run(FakeKlaviyo(), settings={**SETTINGS, "attribution_days": 99})
+
+
+def test_window_starts_at_local_midnight():
+    start, end = kl.window(NOW, 14, BERLIN)
+    assert start == datetime(2026, 11, 20, tzinfo=BERLIN) and end == NOW

@@ -6,7 +6,8 @@ Checked against developers.klaviyo.com/en/reference, revision config.KLAVIYO_REV
 - GET /events    fields[event]=datetime,event_properties, filter equals(metric_id,..) and datetime
                  greater-or-equal / less-than, page[size] max 1000, sort datetime   (events:read)
                  The profile id comes from relationships.profile.data.id (no include=profile).
-- GET /profiles  fields[profile]=properties, filter any(id,[...]), page[size] max 100 (profiles:read)
+- GET /profiles  fields[profile]=properties,location.country, filter any(id,[...]), page[size]
+                 max 100 (profiles:read)
 - Cursor pagination: follow links.next. Uplift reads only page[cursor] from it and rebuilds the
   query itself, so a next link can never widen the fieldset.
 - 429: honour Retry-After (seconds), exponential backoff with jitter. 5xx/timeouts: backoff.
@@ -16,7 +17,8 @@ Only GET requests are made. Any failure raises PullFailed and the run publishes 
 Data minimisation at the source: only the fieldsets in config.KLAVIYO_FIELDS are requested, and
 only the keys in config.KLAVIYO_PROFILE_PROPERTIES / KLAVIYO_EVENT_PROPERTIES (plus the configured
 feedback text key) are kept; everything else is dropped in memory while parsing each page.
-Email, name and location are not requested at all: the analysis never uses them.
+Email, name, city and the rest of location are not requested: the analysis never uses them.
+Country is kept for per-market analysis.
 
 Not verified on a live account yet (see README): that `$variation` / `$message` are present on
 Received Email events. If they are missing or inconsistent, no A/B test is built for that message
@@ -30,6 +32,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 import pandas as pd
@@ -224,8 +227,12 @@ def pull_profiles(client: KlaviyoClient, ids: list[str]) -> dict[str, dict]:
         params = {"fields[profile]": _fields("profile"), "filter": f"any(id,[{quoted}])",
                   "page[size]": config.KLAVIYO_PAGE_SIZE["profile"]}
         for p in client.paginate("/profiles", params):
-            props = (p.get("attributes") or {}).get("properties") or {}
-            out[p.get("id")] = {k: props.get(k) for k in config.KLAVIYO_PROFILE_PROPERTIES}
+            attrs = p.get("attributes") or {}
+            props = attrs.get("properties") or {}
+            kept = {k: props.get(k) for k in config.KLAVIYO_PROFILE_PROPERTIES}
+            country = (attrs.get("location") or {}).get("country")
+            kept["country"] = country.strip()[:56] if isinstance(country, str) and country.strip() else None
+            out[p.get("id")] = kept
     return out
 
 
@@ -281,64 +288,102 @@ def detect_tests(received: list[dict], min_per_arm: int = 1) -> tuple[list[dict]
 
 # ---- canonical export --------------------------------------------------------------------
 
-def to_canonical(events: dict[str, list[dict]], profiles: dict[str, dict], tests: list[dict],
-                 window_start: datetime, n_days: int, feedback_key: str | None) -> pd.DataFrame:
-    """One row per profile and day with a touch (email received) or a purchase.
-    Day 1 is the first day of the window (UTC). Conversion = a Placed Order the same day."""
-    day_of = lambda dt: (dt.astimezone(timezone.utc).date() - window_start.date()).days + 1
-    rows: dict[tuple[str, int], dict] = {}
+def local_tz(name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or config.DEFAULT_TIMEZONE)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise PullFailed("unknown workspace time zone") from None
 
-    def row(pid: str, d: int) -> dict:
-        if (pid, d) not in rows:
+
+def attribution_days(value) -> int:
+    try:
+        n = int(config.DEFAULT_ATTRIBUTION_DAYS if value is None else value)
+    except (TypeError, ValueError):
+        raise PullFailed("attribution window must be a whole number of days") from None
+    if not 0 <= n <= config.MAX_ATTRIBUTION_DAYS:
+        raise PullFailed(f"attribution window must be 0 to {config.MAX_ATTRIBUTION_DAYS} days")
+    return n
+
+
+def to_canonical(events: dict[str, list[dict]], profiles: dict[str, dict], tests: list[dict],
+                 window_start: datetime, n_days: int, feedback_key: str | None,
+                 tz: ZoneInfo | None = None, window_days: int = config.DEFAULT_ATTRIBUTION_DAYS
+                 ) -> pd.DataFrame:
+    """One row per profile, local day and channel: an "email" row for a day with an email
+    received, a "web" row for a day with an unattributed purchase (both can exist on one day).
+
+    Days are calendar days in the workspace time zone; day 1 is the local date of window_start.
+    Attribution: a Placed Order counts as a conversion of the most recent email the profile
+    received at or before the order, if the order's local date is at most `window_days` calendar
+    days after the email's local date (0 = same day; default 3: days 0 to 3 count, day 4 does not).
+    An attributed order is credited to the email row (the day the email was received), with the
+    local hour of the order as purchase_hour. An order with no email in its window gets its own
+    row on its own day with channel "web"."""
+    tz = tz or ZoneInfo(config.DEFAULT_TIMEZONE)
+    first = window_start.astimezone(tz).date()
+    local_date = lambda dt: dt.astimezone(tz).date()
+    day_of = lambda dt: (local_date(dt) - first).days + 1
+    rows: dict[tuple[str, int, str], dict] = {}
+
+    def row(pid: str, d: int, channel: str) -> dict:
+        if (pid, d, channel) not in rows:
             prof = profiles.get(pid, {})
             acct = str(prof.get("account_type") or "").strip().lower()
-            rows[(pid, d)] = {
+            rows[(pid, d, channel)] = {
                 "customer_id": pid, "email": None, "full_name": None, "street_address": None,
-                "city": None, "country": None, "card_id": None,   # Klaviyo has no card data
+                "city": None, "country": prof.get("country"),
+                "card_id": None,   # Klaviyo has no card data
                 "account_type": acct if acct in ("private", "business") else None,
                 "business_account_id": prof.get("business_account_id") or None,
-                "signup_date": None, "day": d, "channel": "web", "opens": 0, "clicks": 0,
+                "signup_date": None, "day": d, "channel": channel, "opens": 0, "clicks": 0,
                 "purchases": 0, "revenue": 0.0, "purchase_hour": None,
                 "test_1_variant": None, "test_2_variant": None,
                 "feedback_text": None, "feedback_label": None}
-        return rows[(pid, d)]
+        return rows[(pid, d, channel)]
 
     slot_of = {t["message_id"]: (TEST_SLOTS[i], t["arm"]) for i, t in enumerate(tests)}
+    emails: dict[str, list[tuple[datetime, int]]] = defaultdict(list)   # profile -> (time, day)
     for e in events.get("received", []):
         d = day_of(e["dt"])
         if not 1 <= d <= n_days:
             continue
-        r = row(e["profile_id"], d)
-        r["channel"] = "email"
+        r = row(e["profile_id"], d, "email")
+        emails[e["profile_id"]].append((e["dt"], d))
         slot = slot_of.get(str(e["props"].get("$message")))
         if slot and e["props"].get("$variation") is not None:
             r[slot[0]] = slot[1][str(e["props"]["$variation"])]
     for key, col in (("opened", "opens"), ("clicked", "clicks")):
         for e in events.get(key, []):
             d = day_of(e["dt"])
-            if 1 <= d <= n_days and (e["profile_id"], d) in rows:
-                rows[(e["profile_id"], d)][col] += 1
+            if 1 <= d <= n_days and (e["profile_id"], d, "email") in rows:
+                rows[(e["profile_id"], d, "email")][col] += 1
     for e in sorted(events.get("ordered", []), key=lambda e: e["dt"]):
-        d = day_of(e["dt"])
-        if not 1 <= d <= n_days:
-            continue
-        r = row(e["profile_id"], d)
+        candidates = [(edt, d) for edt, d in emails.get(e["profile_id"], [])
+                      if edt <= e["dt"] and (local_date(e["dt"]) - local_date(edt)).days <= window_days]
+        if candidates:
+            r = row(e["profile_id"], max(candidates)[1], "email")   # most recent email wins
+        else:
+            d = day_of(e["dt"])
+            if not 1 <= d <= n_days:
+                continue
+            r = row(e["profile_id"], d, "web")
         r["purchases"] += 1
         try:
             r["revenue"] += float(e["props"].get("$value") or 0)
         except (TypeError, ValueError):
             pass
         if r["purchase_hour"] is None:
-            r["purchase_hour"] = e["dt"].astimezone(timezone.utc).hour
+            r["purchase_hour"] = e["dt"].astimezone(tz).hour
     if feedback_key:
         for e in events.get("feedback", []):
             d = day_of(e["dt"])
             text = e["props"].get(feedback_key)
             if 1 <= d <= n_days and isinstance(text, str) and text.strip():
-                r = row(e["profile_id"], d)
+                key = (e["profile_id"], d, "email") if (e["profile_id"], d, "email") in rows else None
+                r = rows[key] if key else row(e["profile_id"], d, "web")
                 r["feedback_text"] = text[:2000]
     df = pd.DataFrame(list(rows.values()), columns=RAW_COLUMNS)
-    return df.sort_values(["day", "customer_id"]).reset_index(drop=True)
+    return df.sort_values(["day", "customer_id", "channel"]).reset_index(drop=True)
 
 
 # ---- one pull ----------------------------------------------------------------------------
@@ -353,21 +398,27 @@ class PullResult:
     window_end: datetime | None = None
 
 
-def window(now: datetime, n_days: int = config.N_DAYS) -> tuple[datetime, datetime]:
-    """n_days calendar days in UTC: day n_days is today (up to now), day 1 starts at midnight
-    n_days - 1 days ago."""
-    now = now.astimezone(timezone.utc)
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    return midnight - timedelta(days=n_days - 1), now
+def window(now: datetime, n_days: int = config.N_DAYS, tz: ZoneInfo | None = None) -> tuple[datetime, datetime]:
+    """n_days calendar days in the workspace time zone: day n_days is today (up to now), day 1
+    starts at local midnight n_days - 1 days ago. Returned as UTC datetimes."""
+    tz = tz or ZoneInfo(config.DEFAULT_TIMEZONE)
+    local_now = now.astimezone(tz)
+    first_day = local_now.date() - timedelta(days=n_days - 1)
+    start = datetime(first_day.year, first_day.month, first_day.day, tzinfo=tz)
+    return start.astimezone(timezone.utc), now.astimezone(timezone.utc)
 
 
 def pull(api_key: str, settings: dict, last_sync_at: datetime | None, now: datetime | None = None,
          transport: httpx.BaseTransport | None = None, sleep=time.sleep) -> PullResult:
-    """Pull the analysis window. Incremental: if the window has not moved (same UTC day as
-    last_sync_at) and no event happened since last_sync_at, nothing more is pulled. Raw data is never kept between runs, so when there
-    is something new the whole window is pulled again (and never anything older than it)."""
+    """Pull the analysis window. settings carries the source settings plus the workspace's
+    `timezone` and `attribution_days`. Incremental: if the window has not moved (same local day as
+    last_sync_at) and no event happened since last_sync_at, nothing more is pulled. Raw data is
+    never kept between runs, so when there is something new the whole window is pulled again
+    (and never anything older than it)."""
     now = now or datetime.now(timezone.utc)
-    start, end = window(now)
+    tz = local_tz(settings.get("timezone"))
+    win_days = attribution_days(settings.get("attribution_days"))
+    start, end = window(now, tz=tz)
     feedback_metric = settings.get("feedback_metric") or None
     feedback_key = settings.get("feedback_text_property") or "text"
     client = KlaviyoClient(api_key, transport=transport, sleep=sleep)
@@ -379,7 +430,7 @@ def pull(api_key: str, settings: dict, last_sync_at: datetime | None, now: datet
         if not ids.get("received") or not ids.get("ordered"):
             raise PullFailed("required metrics (Received Email, Placed Order) not found")
         all_ids = [i for v in ids.values() for i in v]
-        same_window = last_sync_at is not None and last_sync_at.astimezone(timezone.utc).date() == end.date()
+        same_window = last_sync_at is not None and last_sync_at.astimezone(tz).date() == end.astimezone(tz).date()
         if same_window and not has_new_events(client, all_ids, last_sync_at):
             return PullResult(None, notes=notes + ["no new events since the last sync"],
                               fields_pulled=sorted(client.fields_pulled), window_end=end)
@@ -391,11 +442,12 @@ def pull(api_key: str, settings: dict, last_sync_at: datetime | None, now: datet
         uplift = float(settings.get("min_uplift") or 0.25)
         tests = {f"kl_{t['message_id']}": {
             "name": t["name"][:100], "variant_col": TEST_SLOTS[i], "channel": "email",
-            "description": "Klaviyo campaign A/B test. Metric: conversion (Placed Order the same day) "
-                           "per email received. Opens are tracked but never decide.",
+            "description": f"Klaviyo campaign A/B test. Metric: conversion (a Placed Order within {win_days} "
+                           f"days after the email, {tz.key} time) per email received. Opens are tracked "
+                           "but never decide.",
             "baseline_rate": base, "min_uplift": uplift} for i, t in enumerate(found)}
         df = to_canonical(events, profiles, found, start, config.N_DAYS,
-                          feedback_key if feedback_metric else None)
+                          feedback_key if feedback_metric else None, tz, win_days)
         counts = {"rows": int(len(df)), "profiles": int(df["customer_id"].nunique()) if len(df) else 0,
                   **{f"events_{k}": len(v) for k, v in events.items()}, "requests": client.requests}
         return PullResult(df, tests, notes + tnotes, counts, sorted(client.fields_pulled), end)

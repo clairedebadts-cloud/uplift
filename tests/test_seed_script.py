@@ -29,3 +29,12 @@ def test_payloads_are_synthetic_tagged_and_backfilled():
         assert "2026-11-20" <= a["time"][:10] <= "2026-12-03"
     names = {p["data"]["attributes"]["metric"]["data"]["attributes"]["name"] for p in payloads}
     assert names <= {"Received Email", "Opened Email", "Clicked Email", "Placed Order", "Submitted Feedback"}
+
+
+def test_profiles_carry_country_and_synthetic_tag():
+    profiles = seed_klaviyo.build_profiles(50)
+    assert len(profiles) == 50
+    for p in profiles:
+        a = p["data"]["attributes"]
+        assert p["data"]["type"] == "profile" and a["properties"]["uplift_synthetic"] is True
+        assert isinstance(a["location"]["country"], str) and set(a["location"]) == {"country"}

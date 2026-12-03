@@ -95,12 +95,21 @@ def update_source(client, source_id: str, **fields) -> None:
 
 # ---- sources -----------------------------------------------------------------------------
 
-def fetch_klaviyo(source: dict, key: str | None, raw: Path, pull_fn=klaviyo.pull):
+def workspace_settings(client, workspace_id: str) -> dict:
+    """Time zone and attribution window of the workspace (defaults if the row has none)."""
+    rows = (client.table("workspaces").select("timezone,attribution_days")
+            .eq("id", workspace_id).execute().data or [])
+    row = rows[0] if rows else {}
+    return {"timezone": row.get("timezone") or config.DEFAULT_TIMEZONE,
+            "attribution_days": row.get("attribution_days", config.DEFAULT_ATTRIBUTION_DAYS)}
+
+
+def fetch_klaviyo(source: dict, key: str | None, raw: Path, pull_fn=klaviyo.pull, ws_settings: dict | None = None):
     if not key:
         raise klaviyo.PullFailed("no Klaviyo key connected")
     last = source.get("last_sync_at")
     last_dt = datetime.fromisoformat(last.replace("Z", "+00:00")) if last else None
-    res = pull_fn(key, source.get("settings") or {}, last_dt)
+    res = pull_fn(key, {**(source.get("settings") or {}), **(ws_settings or {})}, last_dt)
     if res.df is None:
         return None, res
     res.df.to_csv(raw, index=False)
@@ -160,7 +169,7 @@ def run_job(client, job: dict, use_models: bool = True, pull_fn=klaviyo.pull) ->
             raw = tmp / "raw.csv"
             result = None
             if source["kind"] == "klaviyo":
-                got, result = fetch_klaviyo(source, key, raw, pull_fn)
+                got, result = fetch_klaviyo(source, key, raw, pull_fn, workspace_settings(client, ws))
             else:
                 got = fetch_csv(client, ws, raw, uploads)
             if got is None:

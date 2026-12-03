@@ -25,11 +25,11 @@ DEMO_WORKSPACE_ID = "00000000-0000-4000-8000-00000000de00"
 KLAVIYO_REVISION = "2026-10-15"
 KLAVIYO_BASE = "https://a.klaviyo.com/api"
 # Sparse fieldsets: the ONLY fields Uplift ever requests (tests fail on anything else).
-# Profiles: only custom properties, for the account_type segment. Email, name and location are
-# not requested: the analysis never uses them. Events: time and properties; the profile id comes
-# from the event's relationships. Metrics: name and integration, to resolve metric ids.
+# Profiles: custom properties (account_type segment) and location.country (market). Email, name,
+# city and the rest of location are not requested: the analysis never uses them. Events: time and
+# properties; the profile id comes from the event's relationships. Metrics: name and integration.
 KLAVIYO_FIELDS = {
-    "profile": ("properties",),
+    "profile": ("properties", "location.country"),
     "event": ("datetime", "event_properties"),
     "metric": ("name", "integration"),
 }
@@ -40,6 +40,10 @@ KLAVIYO_METRICS = {"received": "Received Email", "opened": "Opened Email",
                    "clicked": "Clicked Email", "ordered": "Placed Order"}
 KLAVIYO_PAGE_SIZE = {"profile": 100, "event": 1000}     # documented maxima
 KLAVIYO_TIMEOUT_S = 30
+# Per-workspace defaults (workspaces.timezone, workspaces.attribution_days)
+DEFAULT_TIMEZONE = "Europe/Berlin"
+DEFAULT_ATTRIBUTION_DAYS = 3   # an order counts for an email received up to 3 calendar days before
+MAX_ATTRIBUTION_DAYS = 30
 KLAVIYO_MAX_TRIES = 6
 
 # ---- Data -------------------------------------------------------------------

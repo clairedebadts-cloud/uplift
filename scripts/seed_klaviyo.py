@@ -4,11 +4,13 @@
 
 This is the only Uplift code that writes to Klaviyo. It is never part of the product and is
 never run by Claude Code. It:
-- uses KLAVIYO_API_KEY_SEED from your local .env (python-dotenv); the key needs events:write
-  and accounts:read. Use a separate key from the read-only key you connect to Uplift.
+- uses KLAVIYO_API_KEY_SEED from your local .env (python-dotenv); the key needs events:write,
+  profiles:write and accounts:read. Use a separate key from the read-only key you connect to Uplift.
 - refuses to run without --i-confirm-test-account
 - checks GET /api/accounts first and refuses unless the account is flagged test_account,
   unless you also pass --allow-unflagged-account
+- imports each synthetic profile first with POST /api/profile-import (email, location.country,
+  properties; documented to accept location.country; revision 2026-10-15)
 - creates events with POST /api/events (revision 2026-10-15, checked on
   developers.klaviyo.com/en/reference/create_event): one request per event, backfill=true so no
   flow is triggered, ~20 requests per second (documented limit 350/s burst, 3500/min steady)
@@ -42,10 +44,26 @@ CAMPAIGN_NAME = "Uplift synthetic: new email template"
 RATE_PER_SECOND = 20
 
 
-def build_events(n_customers: int, today: datetime) -> list[dict]:
+def _customers(n_customers: int):
     df = generate()
     keep = sorted(df["customer_id"].unique())[:n_customers]
-    df = df[df["customer_id"].isin(keep)]
+    return df[df["customer_id"].isin(keep)]
+
+
+def build_profiles(n_customers: int) -> list[dict]:
+    """One profile-import body per synthetic customer: email, country, tagged properties."""
+    first = _customers(n_customers).drop_duplicates("customer_id")
+    return [{"data": {"type": "profile", "attributes": {
+        "email": r.email,
+        "location": {"country": r.country},
+        "properties": {"uplift_synthetic": True, "account_type": r.account_type,
+                       **({"business_account_id": r.business_account_id}
+                          if isinstance(r.business_account_id, str) else {})}}}}
+        for r in first.itertuples(index=False)]
+
+
+def build_events(n_customers: int, today: datetime) -> list[dict]:
+    df = _customers(n_customers)
     day1 = today.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=config.N_DAYS - 1)
     events = []
 
@@ -94,9 +112,10 @@ def main() -> None:
     if not args.i_confirm_test_account:
         raise SystemExit("Refusing to run: pass --i-confirm-test-account (your own Klaviyo test account only).")
 
+    profiles = build_profiles(args.customers)
     payloads = build_events(args.customers, datetime.now(timezone.utc))
     by_metric = Counter(p["data"]["attributes"]["metric"]["data"]["attributes"]["name"] for p in payloads)
-    print(f"{len(payloads)} synthetic events for {args.customers} synthetic customers: {dict(by_metric)}")
+    print(f"{len(profiles)} synthetic profiles, {len(payloads)} synthetic events: {dict(by_metric)}")
     if args.dry_run:
         return
 
@@ -111,6 +130,17 @@ def main() -> None:
         if not flagged and not args.allow_unflagged_account:
             raise SystemExit("Klaviyo does not flag this account as a test account. If it really is your "
                              "own test account, re-run with --allow-unflagged-account.")
+        pstat: Counter = Counter()
+        for body in profiles:
+            for attempt in range(6):
+                r = http.post("/profile-import", json=body)
+                if r.status_code == 429:
+                    time.sleep(float(r.headers.get("Retry-After", 2 ** attempt)) + 0.5)
+                    continue
+                break
+            pstat[r.status_code] += 1
+            time.sleep(1 / RATE_PER_SECOND)
+        print(f"profiles done, status codes: {dict(pstat)} (201 created, 200 updated)")
         statuses: Counter = Counter()
         for i, body in enumerate(payloads, start=1):
             for attempt in range(6):

@@ -12,6 +12,7 @@ It answers the open questions from the plan:
 - how many variations per message (an A/B test needs exactly 2)?
 - does the metric_id filter work for these metrics?
 - which custom profile property keys exist (is account_type there)?
+- how many profiles have location.country (the market)?
 """
 from __future__ import annotations
 
@@ -63,13 +64,17 @@ def main() -> None:
                 print(f"  messages: {len(per_msg)}; variations per message: "
                       f"{sorted(len(v) for v in per_msg.values())[:20]}")
 
-        prof_keys, n = Counter(), 0
-        for p in client.paginate("/profiles", {"fields[profile]": "properties", "page[size]": 100}):
+        prof_keys, n, with_country = Counter(), 0, 0
+        for p in client.paginate("/profiles", {"fields[profile]": "properties,location.country",
+                                               "page[size]": 100}):
             n += 1
-            prof_keys.update(((p.get("attributes") or {}).get("properties") or {}).keys())
+            attrs = p.get("attributes") or {}
+            prof_keys.update((attrs.get("properties") or {}).keys())
+            with_country += bool((attrs.get("location") or {}).get("country"))
             if n >= 500:
                 break
-        print(f"\nProfiles sampled: {n}; custom property keys (count): {dict(prof_keys.most_common(25))}")
+        print(f"\nProfiles sampled: {n}; with location.country: {with_country}; "
+              f"custom property keys (count): {dict(prof_keys.most_common(25))}")
         print(f"\nRequests made: {client.requests}; fields requested: {sorted(client.fields_pulled)}")
     finally:
         client.close()

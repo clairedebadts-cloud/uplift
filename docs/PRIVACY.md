@@ -149,10 +149,10 @@ A test fails if any request asks for another field.
 |---|---|---|---|
 | Metrics | `name`, `integration` | metric id per name | find Received/Opened/Clicked Email, Placed Order, feedback metric |
 | Events (analysis window only) | `datetime`, `event_properties` | `$message`, `$variation`, `$value`, `Campaign Name`, feedback text key | sends, opens, clicks, orders, A/B variant, feedback |
-| Profiles (only those in the window's events) | `properties` | `account_type`, `business_account_id` | private vs business segment |
+| Profiles (only those in the window's events) | `properties`, `location.country` | `account_type`, `business_account_id`, country | private vs business segment, market |
 
-- **Not requested at all:** email, name, phone, address, location and any predictive or
-  subscription field. The analysis never uses them.
+- **Not requested at all:** email, name, phone, address, city and the rest of the location, and
+  any predictive or subscription field. The analysis never uses them.
 - Klaviyo returns every custom profile property in `properties` (there is no per-key field
   selection). Uplift drops every key except the two above in memory while parsing each page,
   before anything is written to disk.

@@ -14,8 +14,15 @@ create table if not exists public.workspaces (
   name       text not null check (length(name) between 1 and 100),
   created_at timestamptz not null default now(),
   salt_ref   uuid,                      -- vault.secrets id of the per-workspace token salt
-  is_demo    boolean not null default false
+  is_demo    boolean not null default false,
+  -- local calendar days for the analysis window and conversion attribution (IANA name)
+  timezone   text not null default 'Europe/Berlin',
+  -- an order counts for an email received up to this many calendar days before it (0 = same day)
+  attribution_days integer not null default 3 check (attribution_days between 0 and 30)
 );
+alter table public.workspaces add column if not exists timezone text not null default 'Europe/Berlin';
+alter table public.workspaces add column if not exists attribution_days integer not null default 3
+  check (attribution_days between 0 and 30);
 create unique index if not exists workspaces_one_demo on public.workspaces (is_demo) where is_demo;
 
 create table if not exists public.workspace_members (
@@ -272,3 +279,23 @@ begin
 end $$;
 revoke all on function public.delete_workspace(uuid) from public, anon;
 grant execute on function public.delete_workspace(uuid) to authenticated;
+
+-- set_workspace_settings: owner only. The time zone must be a name Postgres knows (IANA).
+create or replace function public.set_workspace_settings(p_workspace_id uuid, p_timezone text,
+                                                         p_attribution_days integer) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_owner(p_workspace_id) or public.is_demo(p_workspace_id) then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  if not exists (select 1 from pg_timezone_names where name = p_timezone) then
+    raise exception 'unknown time zone';
+  end if;
+  if p_attribution_days is null or p_attribution_days not between 0 and 30 then
+    raise exception 'attribution window must be 0 to 30 days';
+  end if;
+  update public.workspaces set timezone = p_timezone, attribution_days = p_attribution_days
+   where id = p_workspace_id;
+end $$;
+revoke all on function public.set_workspace_settings(uuid, text, integer) from public, anon;
+grant execute on function public.set_workspace_settings(uuid, text, integer) to authenticated;

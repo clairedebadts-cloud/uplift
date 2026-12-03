@@ -97,8 +97,16 @@ open: [docs/LEGAL_TODO.md](docs/LEGAL_TODO.md).
 3. Click **Sync now** (`request_sync(workspace_id)`) or wait for the daily sync at 03:00 UTC.
 
 What a sync reads: metric names, events of the last 14 days (time and a short list of event
-properties) and, for the profiles in those events, only the `account_type` and
-`business_account_id` custom properties. Email, name and location are not requested. A/B tests come
+properties) and, for the profiles in those events, only `location.country` (the market) and the
+`account_type` and `business_account_id` custom properties. Email, name, city and the rest of the
+location are not requested.
+
+Conversion attribution: a Placed Order counts as a conversion of the most recent email the profile
+received at or before the order, if the order falls at most **3 calendar days** after the email in
+the **workspace's time zone** (default Europe/Berlin; day 0 to day 3 count, day 4 does not). Orders
+with no email in their window are counted as channel `web` on their own day. Owners change both
+with `set_workspace_settings(workspace_id, 'Europe/Paris', 5)` (0 to 30 days; the 14 analysis days
+are local calendar days too). A/B tests come
 from the `$variation` property of Received Email events, only when every recipient of a campaign
 message has exactly one of exactly two variations; otherwise no test is built and the reason
 appears in `data_sources.notes`.
@@ -145,7 +153,7 @@ USD 3.70/month in its cheapest region when checked on 2026-12-03; the Frankfurt 
 ### End-to-end with your own Klaviyo test account
 
 1. Seed (one-off, writes synthetic data to **your test account only**; uses
-   `KLAVIYO_API_KEY_SEED` with `events:write` and `accounts:read`):
+   `KLAVIYO_API_KEY_SEED` with `events:write`, `profiles:write` and `accounts:read`):
    `.venv/bin/python scripts/seed_klaviyo.py --i-confirm-test-account --customers 300`
 2. Check what Klaviyo returns (read-only, prints key names and counts only; uses
    `KLAVIYO_API_KEY_READONLY`): `.venv/bin/python scripts/probe_klaviyo.py`
@@ -283,10 +291,16 @@ no new alert and no write happen; only `skipped: paused` is logged.
 
 ## Limitations
 
-- Multi-tenant (Klaviyo): conversion is a Placed Order on the same UTC day as the email; at most two
-  A/B tests per workspace are analysed (the export has two test slots); A/B variants rely on
-  `$variation`, not yet confirmed on a live account; rows with an order and no email that day count
-  as channel `web`.
+- Multi-tenant (Klaviyo): conversion is a Placed Order within the workspace's attribution window
+  (default 3 days, workspace time zone), credited to the day the email was received, so the last
+  days of the window are still filling up (their conversions can still arrive). At most two A/B
+  tests per workspace are analysed (the export has two test slots); A/B variants rely on
+  `$variation`, not yet confirmed on a live account; orders with no email in their window count as
+  channel `web`.
+- Country is pulled and stored in the canonical export, but verdict breakdowns and segment alerts
+  are still split by account type only; per-market breakdowns need a change in `stats.py` and in
+  the `test_breakdown` and `alerts` tables (not built yet). Klaviyo stores country as free text, so
+  "Germany" and "DE" would be two markets until values are normalised.
 - The worker runs on a developer's Mac until it is moved to a cloud host (LEGAL_TODO.md).
 
 - Daily checking at 98% without alpha spending raises the real false-winner rate above 2%.
