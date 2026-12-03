@@ -1,0 +1,17 @@
+# Fly.io config for the Uplift worker. Prepared, NOT deployed (the worker runs locally for now).
+# Deploy steps are in the README ("Moving the worker to Fly.io"). Secrets are set with
+# `fly secrets set` (encrypted by Fly, injected as environment variables), never in this file.
+app = "uplift-worker"
+primary_region = "fra"   # Frankfurt, EU
+
+[build]
+  dockerfile = "Dockerfile"
+
+[processes]
+  worker = "python -m uplift.worker"
+
+# A background worker: no public ports, no HTTP service.
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+  processes = ["worker"]

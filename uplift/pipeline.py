@@ -75,16 +75,21 @@ def read_raw() -> pd.DataFrame:
     return pd.read_csv(raw_path(), dtype={"card_id": str})
 
 
-def process(salt: bytes | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
-    src = ensure_raw_export()
+def process(salt: bytes | None = None, src: Path | None = None, work_dir: Path | None = None,
+            clean_dir: Path | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Defaults: the local synthetic export in data/raw/ (Demo). The worker passes a raw file,
+    work dir and clean dir inside its temporary run directory, and the workspace's own salt."""
+    src = src if src is not None else ensure_raw_export()
+    work_dir = work_dir if work_dir is not None else config.WORK_DIR
+    clean_dir = clean_dir if clean_dir is not None else config.CLEAN_DIR
     header = pd.read_csv(src, nrows=0).columns.tolist()
     if header != RAW_COLUMNS:
         raise ValueError(f"{src.name} does not match the expected export columns")
     before = sha256(src)
     log_step("checksum_recorded", sha256=before)
 
-    config.WORK_DIR.mkdir(parents=True, exist_ok=True)
-    work = config.WORK_DIR / f"work_{uuid.uuid4().hex[:8]}.csv"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    work = work_dir / f"work_{uuid.uuid4().hex[:8]}.csv"
     try:
         shutil.copyfile(src, work)
         os.chmod(work, stat.S_IRUSR | stat.S_IWUSR)
@@ -96,8 +101,8 @@ def process(salt: bytes | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
         log_step("scrubbed", **{k: v for k, v in report.items() if k.startswith("feedback_text")})
 
         out = minimise(cleaned)
-        config.CLEAN_DIR.mkdir(parents=True, exist_ok=True)
-        out.to_csv(config.CLEAN_DIR / CLEAN_NAME, index=False)
+        clean_dir.mkdir(parents=True, exist_ok=True)
+        out.to_csv(clean_dir / CLEAN_NAME, index=False)
         log_step("clean_written", rows=len(out), columns=len(out.columns))
     finally:
         after = sha256(src)

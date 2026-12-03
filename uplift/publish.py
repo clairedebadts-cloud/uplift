@@ -83,9 +83,10 @@ def assert_no_em_dash(rows: list[dict], table: str) -> None:
 
 # ---- stages ------------------------------------------------------------------------
 
-def build_tests(df: pd.DataFrame) -> tuple[list[dict], list[dict]]:
+def build_tests(df: pd.DataFrame, tests_cfg: dict | None = None) -> tuple[list[dict], list[dict]]:
+    tests_cfg = config.TESTS if tests_cfg is None else tests_cfg
     tests, daily_rows = [], []
-    for test_id, t in config.TESTS.items():
+    for test_id, t in tests_cfg.items():
         daily = stats.daily_test_counts(df, t["variant_col"], t["channel"])
         per_day = round((daily["users_a"].mean() + daily["users_b"].mean()) / 2)
         f = stats.feasibility(t["baseline_rate"], t["min_uplift"], per_day)
@@ -100,11 +101,12 @@ def build_tests(df: pd.DataFrame) -> tuple[list[dict], list[dict]]:
     return tests, daily_rows
 
 
-def build_breakdowns(df: pd.DataFrame, tests: list[dict], daily: list[dict]) -> list[dict]:
+def build_breakdowns(df: pd.DataFrame, tests: list[dict], daily: list[dict],
+                     tests_cfg: dict | None = None) -> list[dict]:
     """Private vs business view at each test's last published day. Descriptive only."""
     rows = []
     for t in tests:
-        cfg = config.TESTS[t["test_id"]]
+        cfg = (config.TESTS if tests_cfg is None else tests_cfg)[t["test_id"]]
         last = max(v["day"] for v in daily if v["test_id"] == t["test_id"])
         for b in stats.test_breakdown(df, cfg["variant_col"], cfg["channel"], last, t["required_n_per_variant"]):
             rows.append({"test_id": t["test_id"], **r4(b),
@@ -112,11 +114,14 @@ def build_breakdowns(df: pd.DataFrame, tests: list[dict], daily: list[dict]) -> 
     return rows
 
 
-def classify_all(feedback: pd.DataFrame, use_models: bool) -> pd.Series:
-    """Classifier labels (Nemotron Nano, V4.1 Flash fallback) for scrubbed feedback, cached by text hash."""
-    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+def classify_all(feedback: pd.DataFrame, use_models: bool, persist: bool = True) -> pd.Series:
+    """Classifier labels (Nemotron Nano, V4.1 Flash fallback) for scrubbed feedback, cached by text hash.
+    persist=False (workspaces): the cache lives in memory for this run only, so no hash of a
+    company's feedback is kept on disk or shared across workspaces."""
     cache_file = config.CACHE_DIR / "classifications.json"
-    cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
+    if persist:
+        config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache = json.loads(cache_file.read_text()) if persist and cache_file.exists() else {}
     key = lambda t: hashlib.sha256(f"{config.CLASSIFIER_MODEL}>{config.CLASSIFIER_FALLBACK}|{t}".encode()).hexdigest()
     todo = [t for t in feedback["feedback_text"].unique() if key(t) not in cache]
     if use_models and todo:
@@ -124,7 +129,8 @@ def classify_all(feedback: pd.DataFrame, use_models: bool) -> pd.Series:
             for t, r in zip(todo, pool.map(llm.classify_product, todo)):
                 if r.status == "ok":
                     cache[key(t)] = r.data.label
-        cache_file.write_text(json.dumps(cache))
+        if persist:
+            cache_file.write_text(json.dumps(cache))
     return feedback["feedback_text"].map(lambda t: cache.get(key(t), "unclassified"))
 
 
@@ -233,28 +239,45 @@ def sample_preview(raw: pd.DataFrame, cleaned: pd.DataFrame) -> list[dict]:
     return rows
 
 
-# ---- main --------------------------------------------------------------------------
+# ---- compute and write ----------------------------------------------------------------
 
-def run(use_models: bool = True, workspace_id: str = config.DEMO_WORKSPACE_ID) -> dict:
-    """Demo path: the local synthetic export, published into the Demo workspace."""
-    client = supabase_client()
-    if control.paused(client, workspace_id):
-        return {"skipped": "paused"}
-    writer = WorkspaceWriter(client, workspace_id)
+OUTPUT_TABLES = ["tests", "test_daily", "test_breakdown", "privacy_report", "theme_daily", "alerts"]
 
-    cleaned, report = pipeline.process()   # raw stays read-only; work copy deleted
-    raw = pipeline.read_raw()               # read-only, for the 5 masked preview rows
-    df = minimise(cleaned)
 
-    tests, daily = build_tests(df)
-    breakdowns = build_breakdowns(df, tests, daily)
+def compute(df: pd.DataFrame, report: dict[str, int], ctx: dict[str, str], existing: dict[str, str],
+            use_models: bool, tests_cfg: dict | None = None, persist_cache: bool = True,
+            tolerant: bool = False) -> tuple[dict[str, list[dict]], dict]:
+    """Stats decide, models explain. Returns the aggregate rows per output table and a summary.
+    `existing` maps alert_id -> status already in the workspace (human decisions are kept).
+    tolerant=True (customer workspaces): a test or the alert scan that lacks enough data is
+    skipped with a note instead of failing the whole run."""
+    notes: list[str] = []
+    tests_cfg = config.TESTS if tests_cfg is None else tests_cfg
+    tests, daily, breakdowns = [], [], []
+    for test_id, cfg in tests_cfg.items():
+        try:
+            t, d = build_tests(df, {test_id: cfg})
+            b = build_breakdowns(df, t, d, {test_id: cfg})
+        except (KeyError, ValueError, ZeroDivisionError):
+            if not tolerant:
+                raise
+            notes.append(f"test {test_id}: not enough data for a verdict yet")
+            continue
+        tests += t
+        daily += d
+        breakdowns += b
     feedback = df.loc[df["feedback_text"].notna(), ["day", "feedback_text"]]
-    labels = classify_all(feedback, use_models)
-    themes = build_theme_daily(feedback, labels)
-    alerts = build_alerts(df, themes)
+    labels = classify_all(feedback, use_models, persist=persist_cache)
+    themes = build_theme_daily(feedback, labels) if len(feedback) else []
+    try:
+        alerts = build_alerts(df, themes)
+    except (KeyError, ValueError, ZeroDivisionError):
+        if not tolerant:
+            raise
+        alerts = []
+        notes.append(f"segment alerts need at least {config.BASELINE_DAYS[1] + config.RECENT_DAYS} days of data")
 
     # guardrail: at most MAX_OPEN_ALERTS pending; existing alerts (and their status) are kept
-    existing = {r["alert_id"]: r["status"] for r in writer.select("alerts", "alert_id,status")}
     open_count = sum(1 for s in existing.values() if s == "pending")
     kept = []
     for a in alerts:
@@ -264,7 +287,6 @@ def run(use_models: bool = True, workspace_id: str = config.DEMO_WORKSPACE_ID) -
         else:
             control.log_line(f"alert {a['alert_id']} not added: {config.MAX_OPEN_ALERTS} alerts already open")
 
-    ctx = parse_context()
     context = context_text(ctx, [])  # decisions are logged only, not fed back
     payloads = [explain_payload_test(v) for v in daily] + [explain_payload_alert(a) for a in kept]
     results = run_explanations(payloads, context, use_models)
@@ -281,31 +303,60 @@ def run(use_models: bool = True, workspace_id: str = config.DEMO_WORKSPACE_ID) -
                                           "winner", "explanation"]} for v in daily],
         "privacy_report": [{"field": k, "removed_count": n, "action": ACTIONS.get(k, "removed")}
                            for k, n in report.items()],
-        "sample_preview": sample_preview(raw, cleaned),
         "theme_daily": themes,
         "test_breakdown": breakdowns,
         "alerts": [{k: a.get(k) for k in ["alert_id", "day_triggered", "behaviour", "account_type", "users_affected",
                                           "baseline_share", "recent_share", "p_value",
                                           "min_users_needed", "proposal", "supported_goal"]} for a in kept],
-        "company_context": [{"key": k, "value": v} for k, v in ctx.items()],
     }
     # never overwrite a human-written proposal with an empty one if a model call failed
     rows["alerts"] = [{k: v for k, v in a.items() if not (k in ("proposal", "supported_goal") and v is None)}
                       for a in rows["alerts"]]
     rows["test_daily"] = [{k: v for k, v in r.items() if not (k == "explanation" and v is None)}
                           for r in rows["test_daily"]]
+    summary = {"explanations_ok": sum(1 for r in results if r is not None and r.status == "ok"),
+               "explanations_total": len(results),
+               "unclassified_feedback": int((labels == "unclassified").sum()), "notes": notes}
+    return rows, summary
+
+
+def write(writer: WorkspaceWriter, rows: dict[str, list[dict]]) -> None:
+    for table, data in rows.items():
+        assert_no_em_dash(data, table)
+    order = ["tests", "test_daily", "test_breakdown", "privacy_report", "sample_preview",
+             "theme_daily", "alerts", "company_context"]
+    for table in order:
+        if table in rows:
+            writer.upsert(table, rows[table])
+
+
+# ---- main (Demo) ----------------------------------------------------------------------
+
+def run(use_models: bool = True, workspace_id: str = config.DEMO_WORKSPACE_ID) -> dict:
+    """Demo path: the local synthetic export, published into the Demo workspace.
+    Only the Demo gets sample_preview rows (5 labelled synthetic rows); customer workspaces never do."""
+    client = supabase_client()
+    if control.paused(client, workspace_id):
+        return {"skipped": "paused"}
+    writer = WorkspaceWriter(client, workspace_id)
+
+    cleaned, report = pipeline.process()   # raw stays read-only; work copy deleted
+    raw = pipeline.read_raw()               # read-only, for the 5 masked preview rows
+    df = minimise(cleaned)
+
+    existing = {r["alert_id"]: r["status"] for r in writer.select("alerts", "alert_id,status")}
+    ctx = parse_context()
+    rows, info = compute(df, report, ctx, existing, use_models)
+    rows["sample_preview"] = sample_preview(raw, cleaned)
+    rows["company_context"] = [{"key": k, "value": v} for k, v in ctx.items()]
 
     for table, data in rows.items():
         assert_no_em_dash(data, table)
     if control.paused(client, workspace_id):  # re-check right before writing
         return {"skipped": "paused"}
-    for table in ["tests", "test_daily", "test_breakdown", "privacy_report", "sample_preview",
-                  "theme_daily", "alerts", "company_context"]:
-        writer.upsert(table, rows[table])
+    write(writer, rows)
     summary = {t: len(r) for t, r in rows.items()}
-    summary["explanations_ok"] = sum(1 for r in results if r is not None and r.status == "ok")
-    summary["explanations_total"] = len(results)
-    summary["unclassified_feedback"] = int((labels == "unclassified").sum())
+    summary.update({k: v for k, v in info.items() if k != "notes"})
     control.log_line(f"published {json.dumps(summary)}")
     return summary
 
