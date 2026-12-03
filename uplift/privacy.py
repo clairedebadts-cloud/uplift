@@ -43,6 +43,8 @@ CARD_TOKEN_RE = re.compile(r"ctok_[0-9a-f]{8,}", re.I)
 BUSINESS_TOKEN_RE = re.compile(r"btok_[0-9a-f]{8,}", re.I)
 BUSINESS_ID_RE = re.compile(r"\bBIZ[-_ ]?\d{3,}\b", re.I)
 CUSTOMER_ID_RE = re.compile(r"\bCUST[-_ ]?\d{4,}\b", re.I)
+# Klaviyo profile ids are 26-character ULIDs (Crockford base32, upper case).
+KLAVIYO_PROFILE_ID_RE = re.compile(r"\b[0-9A-HJKMNP-TV-Z]{26}\b")
 
 
 class _PhonePattern:
@@ -79,6 +81,7 @@ GATE_PATTERNS = {
     "business_token": BUSINESS_TOKEN_RE,
     "business_id": BUSINESS_ID_RE,
     "customer_id": CUSTOMER_ID_RE,
+    "klaviyo_profile_id": KLAVIYO_PROFILE_ID_RE,
 }
 
 ANALYSIS_COLUMNS = [

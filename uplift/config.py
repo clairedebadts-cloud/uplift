@@ -19,6 +19,29 @@ PROMPTS_DIR = ROOT / "prompts"
 # The local publish.py run writes the synthetic data here.
 DEMO_WORKSPACE_ID = "00000000-0000-4000-8000-00000000de00"
 
+# ---- Klaviyo (read-only) --------------------------------------------------------
+# Every endpoint, parameter and field below was checked on developers.klaviyo.com/en/reference
+# for this revision on 2026-12-03. Change the revision only after re-checking all of them.
+KLAVIYO_REVISION = "2026-10-15"
+KLAVIYO_BASE = "https://a.klaviyo.com/api"
+# Sparse fieldsets: the ONLY fields Uplift ever requests (tests fail on anything else).
+# Profiles: only custom properties, for the account_type segment. Email, name and location are
+# not requested: the analysis never uses them. Events: time and properties; the profile id comes
+# from the event's relationships. Metrics: name and integration, to resolve metric ids.
+KLAVIYO_FIELDS = {
+    "profile": ("properties",),
+    "event": ("datetime", "event_properties"),
+    "metric": ("name", "integration"),
+}
+# Keys kept from the payloads above; everything else is dropped in memory while parsing.
+KLAVIYO_PROFILE_PROPERTIES = ("account_type", "business_account_id")
+KLAVIYO_EVENT_PROPERTIES = ("$message", "$variation", "$value", "Campaign Name")
+KLAVIYO_METRICS = {"received": "Received Email", "opened": "Opened Email",
+                   "clicked": "Clicked Email", "ordered": "Placed Order"}
+KLAVIYO_PAGE_SIZE = {"profile": 100, "event": 1000}     # documented maxima
+KLAVIYO_TIMEOUT_S = 30
+KLAVIYO_MAX_TRIES = 6
+
 # ---- Data -------------------------------------------------------------------
 SEED = 42
 N_CUSTOMERS = 5_000
