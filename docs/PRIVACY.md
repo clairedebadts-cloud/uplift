@@ -208,7 +208,8 @@ blocks Klaviyo profile ids.
   after the run.
 - Aggregates: kept in Supabase until the workspace is deleted.
 - `delete_workspace` (owner only) deletes the workspace and, by cascade, every row of every table
-  for it, plus its salt and Klaviyo key in Vault. Uploads still in storage (only if a run never
+  for it. Database triggers delete its salt and Klaviyo key from Vault whenever a workspace or data
+  source row is deleted, by any path (tested on staging). Uploads still in storage (only if a run never
   happened) must be removed with the storage API; see LEGAL_TODO.md.
 - `disconnect_klaviyo` deletes the key from Vault.
 - Worker logs (stdout) and `logs/privacy_pipeline.jsonl` hold ids, counts and error categories only.

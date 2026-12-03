@@ -164,7 +164,10 @@ def test_anon_reads_demo_only_and_cannot_write(env):
     for table in DATA_TABLES:
         seen = {r["workspace_id"] for r in anon.table(table).select("workspace_id").execute().data}
         assert seen <= {config.DEMO_WORKSPACE_ID}, table
-    anon.table("system_state").update({"paused": True}).eq("workspace_id", config.DEMO_WORKSPACE_ID).execute()
+    with pytest.raises(APIError):   # anon has no UPDATE privilege at all: refused, not just filtered
+        anon.table("system_state").update({"paused": True}).eq("workspace_id", config.DEMO_WORKSPACE_ID).execute()
+    with pytest.raises(APIError):
+        anon.table("alerts").update({"status": "approved"}).eq("workspace_id", config.DEMO_WORKSPACE_ID).execute()
     assert env["svc"].table("system_state").select("paused").eq(
         "workspace_id", config.DEMO_WORKSPACE_ID).execute().data[0]["paused"] is False
     with pytest.raises(APIError):

@@ -256,7 +256,7 @@ Supabase:
 ## Run
 
 ```bash
-.venv/bin/pytest -q                                    # 183 offline tests; 32 live tests skip without staging env
+.venv/bin/pytest -q                                    # 197 offline tests; 35 live tests skip without staging env
 .venv/bin/pytest -q -m live                            # tenant isolation, Vault, jobs on staging
 .venv/bin/python -m uplift.publish                     # pipeline, stats, models, Supabase
 .venv/bin/python -m uplift.publish --no-models         # stats only

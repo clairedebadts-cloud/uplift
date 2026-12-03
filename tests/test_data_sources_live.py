@@ -91,3 +91,31 @@ def test_delete_workspace_removes_vault_secrets(env):
         left = conn.execute("select count(*) from vault.secrets where id = any(%s)", (ids,)).fetchone()[0]
         assert left == 0
         assert conn.execute("select count(*) from public.workspaces where id = %s", (ws,)).fetchone()[0] == 0
+
+
+def test_any_workspace_delete_removes_its_vault_secrets(env):
+    """A direct service-role delete (not delete_workspace) must not leave secrets behind."""
+    import psycopg
+    a, svc = env["s"]["a"], env["svc"]
+    ws = a.rpc("create_workspace", {"p_name": "direct delete"}).execute().data
+    svc.rpc("store_klaviyo_key", {"p_workspace_id": ws, "p_user_id": env["users"]["a"], "p_key": FAKE_KEY}).execute()
+    with psycopg.connect(os.environ["SUPABASE_TEST_DB_URL"]) as conn:
+        ids = [r[0] for r in conn.execute(
+            "select salt_ref from public.workspaces where id = %s union all "
+            "select vault_secret_id from public.data_sources where workspace_id = %s", (ws, ws)).fetchall()]
+        assert len(ids) == 2
+        svc.table("workspaces").delete().eq("id", ws).execute()
+        assert conn.execute("select count(*) from vault.secrets where id = any(%s)", (ids,)).fetchone()[0] == 0
+
+
+def test_disconnect_removes_key_from_vault(env):
+    import psycopg
+    _store(env, "a")
+    with psycopg.connect(os.environ["SUPABASE_TEST_DB_URL"]) as conn:
+        sid = conn.execute("select vault_secret_id from public.data_sources where workspace_id = %s "
+                           "and kind = 'klaviyo'", (env["ws"]["a"],)).fetchone()[0]
+        env["s"]["a"].rpc("disconnect_klaviyo", {"p_workspace_id": env["ws"]["a"]}).execute()
+        assert conn.execute("select count(*) from vault.secrets where id = %s", (sid,)).fetchone()[0] == 0
+    row = env["s"]["a"].table("data_sources").select("status,key_last4").eq(
+        "workspace_id", env["ws"]["a"]).eq("kind", "klaviyo").execute().data[0]
+    assert row == {"status": "not_connected", "key_last4": None}
