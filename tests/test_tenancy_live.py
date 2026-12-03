@@ -77,7 +77,7 @@ def env():
             sessions[name] = c
             workspaces[name] = c.rpc("create_workspace", {"p_name": f"Test {name.upper()}"}).execute().data
             _seed(svc, workspaces[name], name)
-        yield {"svc": svc, "s": sessions, "ws": workspaces}
+        yield {"svc": svc, "s": sessions, "ws": workspaces, "users": users}
     finally:
         for ws in workspaces.values():
             svc.table("workspaces").delete().eq("id", ws).execute()
