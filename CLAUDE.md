@@ -50,8 +50,26 @@ Supabase schema, publish pipeline and the `extract-spec` edge function.
   Nothing is ever sent to customers automatically.
 - Do not claim anything unverified in docs (e.g. Nebius data location, prompt retention).
 
+## Multi-tenancy (mandatory)
+- Every data table has workspace_id; RLS lets users read only their workspaces (anon: Demo only).
+  New tables get workspace_id, RLS and a live isolation test in `tests/test_*_live.py`.
+- Service-role writes and reads of data tables go through `uplift.tenancy.WorkspaceWriter`.
+- Per-workspace salt from Vault (`get_workspace_secrets`) for all tokens; never the global
+  PSEUDO_SALT for a customer workspace.
+- Klaviyo keys live only in Vault, write-only from the app (connected + last 4). Never log or
+  return a key; never select `data_sources.vault_secret_id` from the front end.
+- Klaviyo is READ-ONLY (GET only) and pinned to `config.KLAVIYO_REVISION`. Check every endpoint,
+  field and response shape on developers.klaviyo.com/en/reference before using it; never guess.
+  Only fields in `config.KLAVIYO_FIELDS` may be requested (tests enforce it).
+- Raw data exists only in the worker's temporary run directory and is deleted after every run.
+  Customer workspaces never get sample_preview rows.
+- Pause and human approval are per workspace. Never run `scripts/seed_klaviyo.py` (the user does).
+- Staging only for migrations from code (`scripts/apply_migrations.py`); production migrations are
+  applied by the user.
+
 ## Layout
-- `uplift/` config, generate_data, privacy, stats, llm, judge, publish
+- `uplift/` config, generate_data, privacy, stats, llm, judge, publish, tenancy, worker, sources/
 - `tests/` pytest suites; `eval/` eval + judge; `prompts/` versioned prompts
-- `supabase/schema.sql`, `supabase/functions/extract-spec/`
+- `supabase/schema.sql`, `supabase/migrations/`, `supabase/functions/{extract-spec,connect-klaviyo}/`
+- `scripts/` staging migrations, Klaviyo seed (user runs it) and probe; `docs/LEGAL_TODO.md`
 - `docs/PRIVACY.md`
