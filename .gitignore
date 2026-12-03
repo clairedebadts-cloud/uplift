@@ -11,3 +11,4 @@ node_modules/
 supabase/.temp/
 .pytest_cache/
 private/
+.DS_Store
